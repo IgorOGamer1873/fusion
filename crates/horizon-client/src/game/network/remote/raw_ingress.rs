@@ -94,6 +94,36 @@ fn prepare_export_ingress(
     }
 }
 
+impl Remote {
+    /// RegistryDataCollector.collectGameRegistries reuses the live registries
+    /// (including Play tag updates) when no registry contents arrived.
+    fn reconfigured_registries(&self, incoming: Arc<Dynamic>) -> Arc<Dynamic> {
+        if !incoming.registries.is_empty() {
+            return incoming;
+        }
+        let mut previous = self.registries.clone();
+        // An empty configuration usually needs no copy. Horizon's protocol
+        // extensions are negotiated anew even when registry data is reused.
+        if incoming.tags.is_empty()
+            && previous.custom_components == incoming.custom_components
+            && previous.menu_extra_revision == incoming.menu_extra_revision
+        {
+            return previous;
+        }
+        let current = Arc::make_mut(&mut previous);
+        current.custom_components = incoming.custom_components;
+        current.menu_extra_revision = incoming.menu_extra_revision;
+        for (key, tags) in &incoming.tags {
+            if current.tags.len() < horizon_protocol::registry::MAX_TAG_REGISTRIES
+                || current.tags.contains_key(key)
+            {
+                current.tags.insert(key.clone(), tags.clone());
+            }
+        }
+        previous
+    }
+}
+
 impl Game<'_> {
     /// `ClientCommonPacketListenerImpl.onPacketError`: a packet its handler failed on ends the
     /// connection as `disconnect.packetError` ("Network Protocol Error"), with a disconnect
@@ -351,7 +381,17 @@ impl Game<'_> {
                         r.was_sprinting = false;
                     }
                 }
+                Event::ResetChat => {
+                    self.ui.chat.clear_with_history();
+                    if let Some(r) = self.remote.as_mut() {
+                        r.chat.clear();
+                    }
+                }
                 Event::Reconfigured(epoch, registries) => {
+                    let registries = match &self.remote {
+                        Some(r) => r.reconfigured_registries(registries),
+                        None => registries,
+                    };
                     if let Err(why) = self.set_registries(registries) {
                         return self.packet_error(&why.to_string());
                     }
@@ -378,6 +418,11 @@ impl Game<'_> {
                         r.general_entities.clear();
                         r.players.clear();
                         r.tab_players.clear();
+                        // PlayerInfo owns the profile properties. Downloaded
+                        // images stay in the client's skin cache.
+                        r.skin_textures.clear();
+                        r.skins.clear();
+                        r.skins_revision = r.skins_revision.wrapping_add(1);
                         r.listed.clear();
                         r.signatures = Default::default();
                         r.next_chat_index = 0;
