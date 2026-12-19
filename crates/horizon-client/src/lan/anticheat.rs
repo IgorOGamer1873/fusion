@@ -90,7 +90,7 @@ fn client_context(guest: &Guest) -> String {
         "brand={} version={} build={}",
         label(&guest.brand),
         version.name(),
-        label(guest.sender.client_build.as_deref().unwrap_or_default())
+        label(guest.sender.client_build().unwrap_or_default())
     )
 }
 
