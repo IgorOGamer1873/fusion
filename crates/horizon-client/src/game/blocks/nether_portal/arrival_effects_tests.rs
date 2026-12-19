@@ -86,9 +86,10 @@ fn a_created_exit_portal_respects_the_destination_logical_height() {
             Exit::Missing,
             "no exit portal fits under logical height 72 at y 70"
         );
-        assert!(
-            game.world.block(entry.x, entry.y, entry.z) != portal,
-            "nothing was built"
+        assert_eq!(
+            game.search_exit_portal(&plan),
+            ExitSearch::NoPortal,
+            "no portal was built in the destination search area"
         );
         // Through `resolve_arrivals` the traveller is not discarded when no
         // exit can be built: its arrival stays queued.
