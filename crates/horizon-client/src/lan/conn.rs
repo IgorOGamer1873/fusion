@@ -554,6 +554,8 @@ pub struct PlayerSender {
     pub connect: Option<(Arc<str>, u16)>,
     /// The older release the client is on, `None` for 26.3 (`Connection::older_client`).
     pub older_client: Option<horizon_protocol::adapter::ServerVersion>,
+    /// Optional client-reported Horizon build from configuration, for diagnostics only.
+    pub(super) client_build: Option<Arc<str>>,
     /// The player's far terrain seat (`lod_net`), once its connection made one.
     far: Arc<std::sync::OnceLock<std::sync::Weak<crate::lod_net::Seat>>>,
 }
@@ -655,6 +657,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
+            client_build: None,
             far: Arc::default(),
         }
     }
@@ -702,6 +705,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
+            client_build: None,
             far: Arc::default(),
         };
         (sender, move || inspect.queued_contents())
@@ -743,6 +747,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
+            client_build: None,
             far: Arc::default(),
         }
     }
@@ -2146,6 +2151,7 @@ struct Parts {
     properties: Vec<login::Property>,
     info: ClientInformation,
     brand: String,
+    client_build: Option<String>,
     datapack_offer: Option<Vec<u8>>,
     data_map_generation: u64,
     channels: super::config_payloads::EngineChannels,
@@ -2665,6 +2671,7 @@ fn configure(
         properties,
         info,
         brand,
+        client_build: c.client_build.take(),
         datapack_offer,
         data_map_generation,
     }))
@@ -3113,6 +3120,7 @@ fn play(
         packet_counts: packet_counts.clone(),
         connect: typed,
         older_client: c.older_client(),
+        client_build: parts.client_build.map(Into::into),
         far: Arc::default(),
     };
     let required_pack = shared
@@ -6271,6 +6279,7 @@ mod outgoing_budget_tests {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
+            client_build: None,
             far: Arc::default(),
         }
     }
