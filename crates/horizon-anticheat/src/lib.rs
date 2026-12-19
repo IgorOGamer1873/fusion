@@ -14,6 +14,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub mod combat;
+pub mod packets;
 pub mod recorder;
 pub mod shadow;
 pub mod timer;
@@ -321,6 +322,11 @@ checks! {
         swing_grace_ticks: u8 = 1,
     }
 
+    /// Packets: packets an unmodified client cannot send (a pitch past 90, a hotbar slot sent twice,
+    /// a position beyond the world's limit). One flag is enough; flags only, never drops or restricts.
+    packets: Packets => PacketsConfig [CheckMode::LogOnly, 1.0, 1.0, 0.05, 0, 1] {
+    }
+
     /// Reach: server-side PvP attack distance validation with fast-path and latency margin.
     /// Logs only by default; silently skipped when target position is unavailable.
     reach: Reach => ReachConfig [CheckMode::LogOnly, 5.0, 8.0, 0.5, 0, 3] {
@@ -475,6 +481,8 @@ pub struct Player {
     pub ground_refused: Option<[f64; 3]>,
     /// The attacks of the client tick being heard.
     pub attacks: combat::Attacks,
+    /// What the client sent last, for `packets`.
+    pub packets: packets::Packets,
     /// Blatant's shadow score.
     pub shadow: shadow::Shadow,
 }

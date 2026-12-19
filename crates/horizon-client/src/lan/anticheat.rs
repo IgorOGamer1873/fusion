@@ -587,6 +587,84 @@ impl Hub {
         self.flag_with_obs(i, Check::Combat, 1.0, &detail, obs, exp, events, None)
     }
 
+    /// `packets`, for a packet a vanilla client cannot send.
+    fn packets_foul(
+        &mut self,
+        i: usize,
+        foul: horizon_anticheat::packets::Foul,
+        events: &mut Vec<HostEvent>,
+    ) {
+        use horizon_anticheat::packets::Foul;
+        let (detail, obs, exp) = match foul {
+            Foul::Pitch(v) => (format!("pitch {v} is beyond 90"), f64::from(v.abs()), 90.0),
+            Foul::SlotOutOfRange(s) => (
+                format!("hotbar slot {s} is not 0 to 8"),
+                f64::from(s),
+                8.0,
+            ),
+            Foul::SlotRepeated(s) => (
+                format!("hotbar slot {s} sent again"),
+                f64::from(s),
+                f64::from(s),
+            ),
+            Foul::Position(v) => (
+                format!("position {v} is beyond the world's limit"),
+                v.abs(),
+                30_000_000.0,
+            ),
+        };
+        self.flag_with_obs(i, Check::Packets, 1.0, &detail, obs, exp, events, None);
+    }
+
+    /// `packets`: a move packet from guest `i`, judged on its raw values.
+    pub(super) fn anticheat_packets_move(
+        &mut self,
+        i: usize,
+        pos: Option<[f64; 3]>,
+        rot: Option<(f32, f32)>,
+        events: &mut Vec<HostEvent>,
+    ) {
+        let Some(ac) = self.anticheat.as_deref() else {
+            return;
+        };
+        if !ac.config.runs(Check::Packets) {
+            return;
+        }
+        let fouls = self.guests.update(i, |g| {
+            // The hub keeps the pitch the server last set in `g.pitch`: a value beyond the range there
+            // is the server's own.
+            let server_set = g.pitch.abs() > 90.0;
+            [
+                g.anticheat.packets.position(pos),
+                rot.and_then(|(_, pitch)| g.anticheat.packets.pitch(pitch, server_set)),
+            ]
+        });
+        for foul in fouls.into_iter().flatten() {
+            self.packets_foul(i, foul, events);
+        }
+    }
+
+    /// `packets`: ServerboundSetCarriedItemPacket from guest `i`.
+    pub(super) fn anticheat_packets_carried(
+        &mut self,
+        i: usize,
+        slot: i16,
+        events: &mut Vec<HostEvent>,
+    ) {
+        let Some(ac) = self.anticheat.as_deref() else {
+            return;
+        };
+        if !ac.config.runs(Check::Packets) {
+            return;
+        }
+        if let Some(foul) = self
+            .guests
+            .update(i, |g| g.anticheat.packets.carried(slot))
+        {
+            self.packets_foul(i, foul, events);
+        }
+    }
+
     /// `ground`, for a move from guest `i` that says it ends on the ground at `to`.
     /// Drops the false ground claim only when `Check::Ground` actually restricts (never at VL=1).
     pub(super) fn anticheat_ground(
@@ -924,6 +1002,8 @@ impl Hub {
             ", restriction suppressed (server lag)"
         } else if restricted && check == Check::Combat {
             ", attacks restricted"
+        } else if restricted && check == Check::Packets {
+            ""
         } else if restricted && check == Check::Ground {
             ", claim dropped"
         } else if restricted {
@@ -969,7 +1049,7 @@ impl Hub {
             }
         }
         if restricted
-            && !matches!(check, Check::Combat | Check::Ground)
+            && !matches!(check, Check::Combat | Check::Ground | Check::Packets)
             && self.guests[i].awaiting_teleport.is_none()
         {
             if check == Check::Blatant
