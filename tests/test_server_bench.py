@@ -456,6 +456,7 @@ class ServerBenchWorldTests(unittest.TestCase):
         result = region_cost(fixture, full)
         self.assertEqual(result['cpu_ms_per_player_second'], 125)
         self.assertEqual(result['worker_cpu_ms_per_player_server_tick'], 1.5)
+        self.assertEqual(region_cost(fixture, full, extra_players=True), {'online_min': 10, 'ready_min': 9})
         fixture['region_windows']['worker_cpu']['ticks'] = 500
         self.assertNotIn('worker_cpu_ms_per_player_server_tick', region_cost(fixture, full))
         self.assertNotIn('cpu_ms_per_player_second', region_cost(fixture, full + [{'online': 9, 'ready': 9}]))

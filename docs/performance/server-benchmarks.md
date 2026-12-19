@@ -254,7 +254,8 @@ guarantee equal simulation work. Check tick counts, deadlines and world load bef
 - `cpu_ms_per_player_second` covers the whole server process tree per connected player per real second.
   `worker_cpu_ms_per_player_server_tick` covers only measured region workers, divided by the server ticks
   in those windows and the player count. It requires CPU samples for every reported region tick.
-  Neither assumes the server sustained 20 TPS.
+  Neither assumes the server sustained 20 TPS. Runs with `--slow` or `--churn` omit both costs because
+  the benchmark does not sample the extra players' connected time.
 - `region_windows` uses summaries emitted before teardown. The first summary can overlap warmup and is
   discarded, as are worker lines without a closing summary. Allow at least two 200-tick periods. Split and
   merge events count across the measured interval. The older `regions_profile` field keeps the last six

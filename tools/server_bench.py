@@ -1372,7 +1372,7 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
             **save_stats(server.since(0)),
         })
         if kind == 'horizon' and args.regions != 'off':
-            result.update(region_cost(result, window))
+            result.update(region_cost(result, window, extra_players=bool(args.churn or args.slow)))
         if args.region_profile and first_detail:
             result['region_threads'] = region_thread_usage([first_detail, *details])
         result['regions'] = args.regions_on
@@ -1425,10 +1425,13 @@ def work(runs):
     return rows
 
 
-def region_cost(run, window):
+def region_cost(run, window, *, extra_players=False):
     """Normalize process and worker CPU separately. An overloaded server may tick slower than 20 Hz."""
     result = {'online_min': min((s['online'] for s in window), default=None),
               'ready_min': min((s['ready'] for s in window), default=None)}
+    # Sidecar clients contribute CPU but their online time isn't in the main bots' samples.
+    if extra_players:
+        return result
     bots = run['bots']
     if not bots or result['online_min'] != bots or run['bots_failed'] or run['bots_joined'] != bots:
         return result
