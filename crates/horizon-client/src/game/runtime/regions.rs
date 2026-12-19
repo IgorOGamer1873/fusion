@@ -2893,7 +2893,7 @@ impl Game<'_> {
 
     /// One region game's phases of the tick: the level's entities and blocks in its chunks, around its players.
     pub(super) fn tick_region_phases(&mut self) -> Result<()> {
-        use super::region_profile::{Phase, lap};
+        use super::region_profile::{Phase, detail_lap, lap};
         let mut steps = horizon_client::spans::laps();
         // Keep `change_cause::active()` synced on the worker thread before any tasks, hooks,
         // player packets, or block ticks run (including tick 1).
@@ -3125,14 +3125,18 @@ impl Game<'_> {
         steps.lap("region_publish");
         // What left its ground for another region's this tick goes to that region (region_entities.rs), and
         // what went through a portal to where it lands.
+        detail_lap(Phase::Finish);
         self.hand_off_strays(None);
+        detail_lap(Phase::Handoff);
         steps.lap("region_handoff");
         self.route_portal_arrivals(None);
         // What its commands and players changed of the scoreboard, the boss bars and the storage.
         self.send_score_changes();
         steps.lap("region_portals_scores");
         // A save the server asked for: the region writes its own chunks, entities and players (region_saves.rs).
+        detail_lap(Phase::Finish);
         self.save_region_if_due();
+        detail_lap(Phase::Save);
         steps.lap("region_save");
         Ok(())
     }
@@ -3271,7 +3275,9 @@ impl Game<'_> {
         for &((x, z), r) in &anchors {
             seen = seen.wrapping_add(mix(x, z).rotate_left(23) ^ u64::from(r as u32));
         }
-        if self.regions.topology_seen == Some(seen) {
+        let unchanged = self.regions.topology_seen == Some(seen);
+        super::region_profile::topology_scan(self.world.chunks.len(), !unchanged);
+        if unchanged {
             return report;
         }
         // Split only past the slack: parts that come within the merge radius merge, and parts between the two
