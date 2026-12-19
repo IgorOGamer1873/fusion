@@ -2,6 +2,7 @@ use super::*;
 use horizon_perf_format::v1::{Capture, Kind as K, Side as S, StopReason as R};
 use std::fs;
 
+mod region_capture;
 mod timeline_capture;
 
 struct Scratch(PathBuf);
@@ -78,66 +79,6 @@ fn run(perf: &mut ServerPerf, from: u32, to: u32, per_s: u32, slow: &[(u32, f32,
 
 fn read(path: &Path) -> Capture {
     horizon_perf::read_capture(&fs::read(path).unwrap()).unwrap()
-}
-
-#[test]
-fn resident_ticks_have_their_own_counts_and_trees_even_at_stop() {
-    use horizon_perf::view::View;
-    let scratch = Scratch::new("region-workers");
-    let mut perf = ServerPerf::new(0.0, 250.0);
-    let feed = std::sync::Arc::new(RegionFeed::default());
-    assert!(feed.begin().is_none());
-    perf.start_capture(0.0, &scratch.0, options(3.0)).unwrap();
-    perf.record_regions(&feed);
-    let worker = || {
-        let tick = feed.begin().unwrap();
-        crate::spans::time("region_topology", || {});
-        tick.finish(true);
-    };
-    std::thread::scope(|scope| {
-        scope.spawn(worker).join().unwrap();
-        run(&mut perf, 0, 1, 1, &[]);
-        scope.spawn(worker).join().unwrap();
-    });
-    let saved = stop(&mut perf, 1.5, R::Normal).unwrap().unwrap();
-    assert!(feed.begin().is_none());
-    let capture = read(&saved.path);
-    let report =
-        horizon_perf::summary::summarize(&capture, "regions", &Default::default()).unwrap();
-    assert!(report.contains("Region workers (2 ticks)"));
-    let view = View::new(&capture);
-    let main = view.resolve_thread(S::Server, None).unwrap();
-    let workers = view
-        .resolve_thread(S::Server, Some("Region workers"))
-        .unwrap();
-    assert_eq!(view.summary(S::Server, main).unwrap().count, 1);
-    let summary = view.summary(S::Server, workers).unwrap();
-    assert_eq!(summary.count, 2);
-    if crate::spans::thread_cpu().is_some() {
-        assert!(!summary.cpu_unmeasured);
-    }
-    assert!(
-        summary
-            .spans
-            .iter()
-            .any(|s| text(&capture, s.name) == "region_topology"
-                && text(&capture, s.parent) == "region_tick"
-                && s.seen == 2)
-    );
-    assert_eq!(view.tick_units(S::Server, Unit::Tick).len(), 1);
-    assert_eq!(
-        view.thread_units(S::Server, Unit::Tick, Some(workers))
-            .len(),
-        2
-    );
-    assert_eq!(
-        capture
-            .span_blocks
-            .iter()
-            .filter(|b| b.thread == workers)
-            .count(),
-        2
-    );
 }
 
 #[test]
