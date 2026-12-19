@@ -94,34 +94,34 @@ fn prepare_export_ingress(
     }
 }
 
-impl Remote {
-    /// RegistryDataCollector.collectGameRegistries reuses the live registries
-    /// (including Play tag updates) when no registry contents arrived.
-    fn reconfigured_registries(&self, incoming: Arc<Dynamic>) -> Arc<Dynamic> {
-        if !incoming.registries.is_empty() {
-            return incoming;
-        }
-        let mut previous = self.registries.clone();
-        // An empty configuration usually needs no copy. Horizon's protocol
-        // extensions are negotiated anew even when registry data is reused.
-        if incoming.tags.is_empty()
-            && previous.custom_components == incoming.custom_components
-            && previous.menu_extra_revision == incoming.menu_extra_revision
-        {
-            return previous;
-        }
-        let current = Arc::make_mut(&mut previous);
-        current.custom_components = incoming.custom_components;
-        current.menu_extra_revision = incoming.menu_extra_revision;
-        for (key, tags) in &incoming.tags {
-            if current.tags.len() < horizon_protocol::registry::MAX_TAG_REGISTRIES
-                || current.tags.contains_key(key)
-            {
-                current.tags.insert(key.clone(), tags.clone());
-            }
-        }
-        previous
+/// RegistryDataCollector.collectGameRegistries reuses the live registries
+/// (including Play tag updates) when no registry contents arrived.
+fn reconfigured_registries(mut previous: Arc<Dynamic>, incoming: Arc<Dynamic>) -> Arc<Dynamic> {
+    if !incoming.registries.is_empty() {
+        return incoming;
     }
+    // An empty configuration usually needs no copy. Horizon's protocol
+    // extensions are negotiated anew even when registry data is reused.
+    if incoming.tags.is_empty()
+        && previous.custom_components == incoming.custom_components
+        && previous.menu_extra_revision == incoming.menu_extra_revision
+    {
+        return previous;
+    }
+    let current = Arc::make_mut(&mut previous);
+    current.custom_components = incoming.custom_components;
+    current.menu_extra_revision = incoming.menu_extra_revision;
+    // Configuration already bounded its snapshot. Only old Play keys compete
+    // for the remaining slots, and a repeated key replaces its entire tag set.
+    let mut tags = Arc::unwrap_or_clone(incoming).tags;
+    for (key, retained) in current.tags.drain() {
+        if tags.len() >= horizon_protocol::registry::MAX_TAG_REGISTRIES {
+            break;
+        }
+        tags.entry(key).or_insert(retained);
+    }
+    current.tags = tags;
+    previous
 }
 
 impl Game<'_> {
@@ -389,7 +389,7 @@ impl Game<'_> {
                 }
                 Event::Reconfigured(epoch, registries) => {
                     let registries = match &self.remote {
-                        Some(r) => r.reconfigured_registries(registries),
+                        Some(r) => reconfigured_registries(r.registries.clone(), registries),
                         None => registries,
                     };
                     if let Err(why) = self.set_registries(registries) {
@@ -543,6 +543,29 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reconfiguration_prioritizes_incoming_tags_at_capacity() {
+        use horizon_protocol::registry::MAX_TAG_REGISTRIES;
+
+        let mut previous = Dynamic::default();
+        for index in 0..MAX_TAG_REGISTRIES {
+            previous
+                .tags
+                .insert(format!("test:{index}"), Default::default());
+        }
+        let mut incoming = Dynamic::default();
+        for key in ["test:0", "test:new"] {
+            incoming
+                .tags
+                .insert(key.into(), [("test:tag".into(), vec![42])].into());
+        }
+
+        let merged = reconfigured_registries(Arc::new(previous), Arc::new(incoming));
+        assert_eq!(merged.tags.len(), MAX_TAG_REGISTRIES);
+        assert_eq!(merged.tags["test:0"]["test:tag"], [42]);
+        assert_eq!(merged.tags["test:new"]["test:tag"], [42]);
+    }
+
     #[test]
     fn completed_export_batch_returns_credit_before_its_fence_arrives() {
         let packet_charge = horizon_mod_runtime::byte_channel::message_overhead::<Event>() + 1;
