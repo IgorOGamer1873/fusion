@@ -602,10 +602,7 @@ impl Hub {
         if !ac.config.runs(Check::Packets) {
             return;
         }
-        let riding = self
-            .riding
-            .vehicle
-            .contains_key(&self.guests[i].entity_id);
+        let riding = self.riding.vehicle.contains_key(&self.guests[i].entity_id);
         let fouls = self.guests.update(i, |g| {
             let own = g.entity_id;
             // A pitch beyond the range the server set itself is the server's, until the client turns.
@@ -616,9 +613,14 @@ impl Hub {
                 a.reset();
             }
             match packet {
-                S::MovePlayerPos(p) => {
-                    a.moved(Move::Pos, Some([p.x, p.y, p.z]), None, p.flags, server_pitch, riding)
-                }
+                S::MovePlayerPos(p) => a.moved(
+                    Move::Pos,
+                    Some([p.x, p.y, p.z]),
+                    None,
+                    p.flags,
+                    server_pitch,
+                    riding,
+                ),
                 S::MovePlayerPosRot(p) => a.moved(
                     Move::PosRot,
                     Some([p.x, p.y, p.z]),
@@ -627,9 +629,14 @@ impl Hub {
                     server_pitch,
                     riding,
                 ),
-                S::MovePlayerRot(p) => {
-                    a.moved(Move::Rot, None, Some(p.pitch), p.flags, server_pitch, riding)
-                }
+                S::MovePlayerRot(p) => a.moved(
+                    Move::Rot,
+                    None,
+                    Some(p.pitch),
+                    p.flags,
+                    server_pitch,
+                    riding,
+                ),
                 S::MovePlayerStatus(p) => {
                     a.moved(Move::Status, None, None, p.flags, server_pitch, riding)
                 }
@@ -678,7 +685,9 @@ impl Hub {
                 f64::from(v.abs()),
                 90.0,
             ),
-            Foul::SlotOutOfRange(s) => (format!("hotbar slot {s} is not 0 to 8"), f64::from(s), 8.0),
+            Foul::SlotOutOfRange(s) => {
+                (format!("hotbar slot {s} is not 0 to 8"), f64::from(s), 8.0)
+            }
             Foul::SlotRepeated(s) => (
                 format!("hotbar slot {s} sent again"),
                 f64::from(s),
@@ -746,11 +755,7 @@ impl Hub {
                 0.0,
             ),
             Foul::GlideWithoutJump => ("started gliding without pressing jump".into(), 1.0, 0.0),
-            Foul::GlideJumpHeld => (
-                "started gliding with jump already held".into(),
-                1.0,
-                0.0,
-            ),
+            Foul::GlideJumpHeld => ("started gliding with jump already held".into(), 1.0, 0.0),
             Foul::GlideTwice => ("started gliding twice in one tick".into(), 2.0, 1.0),
             Foul::GlideOnGround => (
                 "started gliding right after a move claiming the ground".into(),
@@ -767,16 +772,8 @@ impl Hub {
                 f64::from(d),
                 100.0,
             ),
-            Foul::CommandData(d) => (
-                format!("player command with data {d}"),
-                f64::from(d),
-                0.0,
-            ),
-            Foul::AnvilName(n) => (
-                format!("anvil name of {n} characters"),
-                n as f64,
-                50.0,
-            ),
+            Foul::CommandData(d) => (format!("player command with data {d}"), f64::from(d), 0.0),
+            Foul::AnvilName(n) => (format!("anvil name of {n} characters"), n as f64, 50.0),
             Foul::PongUnasked(id) => (
                 format!("pong {id} answers no ping the server sent"),
                 f64::from(id),
