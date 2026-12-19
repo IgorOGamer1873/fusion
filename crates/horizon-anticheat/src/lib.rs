@@ -322,8 +322,9 @@ checks! {
         swing_grace_ticks: u8 = 1,
     }
 
-    /// Packets: packets an unmodified client cannot send (a pitch past 90, a hotbar slot sent twice,
-    /// a position beyond the world's limit). One flag is enough; flags only, never drops or restricts.
+    /// Packets: packets an unmodified client cannot send (an impossible pitch, hotbar slot, key, sprint,
+    /// sequence or tick order, a pong nobody asked for). One flag is enough; flags only, never drops
+    /// or restricts.
     packets: Packets => PacketsConfig [CheckMode::LogOnly, 1.0, 1.0, 0.05, 0, 1] {
     }
 
@@ -622,7 +623,7 @@ mod tests {
     fn player_state_is_bounded_and_compact() {
         // Keep per-player anticheat state compact and free of unbounded growth.
         assert!(
-            std::mem::size_of::<Player>() <= 512,
+            std::mem::size_of::<Player>() <= 576,
             "Player size grew to {} bytes",
             std::mem::size_of::<Player>()
         );

@@ -6237,6 +6237,7 @@ impl Hub {
                 self.guests
                     .update(i, |guest| guest.last_action_tick = value);
             }
+            self.anticheat_packets_heard(i, &packet, events);
             match packet {
                 // hasClientLoaded: these handlers ignore the player's actions until
                 // the client says the level around it is loaded (or 60 ticks pass),
@@ -6630,7 +6631,6 @@ impl Hub {
                 // stops on the client where the new slot holds another item, in the tick being
                 // heard.
                 S::SetCarriedItem(p) => {
-                    self.anticheat_packets_carried(i, p.slot, events);
                     self.guests.update(i, |g| {
                         let item = |slot: usize| {
                             let stack = g.inventory.get(slot).and_then(Option::as_ref);
@@ -6735,7 +6735,6 @@ impl Hub {
         }
         let pos = pos.map(|p| self.guests[i].rebase_player_position(p));
         if self.anticheat.is_some() {
-            self.anticheat_packets_move(i, pos, rot, events);
             self.anticheat_moved(i, pos, rot, flags);
         }
         let repeated = self.guests.update(i, |g| {
