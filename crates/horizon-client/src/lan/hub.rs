@@ -3205,6 +3205,9 @@ impl Hub {
                         self.quarantine_enabled(),
                     );
                 }
+                if let Some(level) = self.anticheat_command_level() {
+                    super::commands::with_anticheat_tools(&mut extra, level);
+                }
                 tree.packet_with_features(
                     permission,
                     dedicated,
