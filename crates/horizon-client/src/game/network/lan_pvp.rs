@@ -439,7 +439,12 @@ impl Game<'_> {
         let Some(target) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
             return false;
         };
-        self.secondary_attack_allowed(shooter, target.entity_id, "minecraft:player", target.position)
+        self.secondary_attack_allowed(
+            shooter,
+            target.entity_id,
+            "minecraft:player",
+            target.position,
+        )
     }
 
     /// A player's projectile on a player: the hit runs as the victim, whose

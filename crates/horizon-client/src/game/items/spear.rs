@@ -287,9 +287,9 @@ impl Game<'_> {
                         }
                     }
                     Target::Player(k) => {
-                        if let Some(stab) = self.queue_player_stab(
-                            k, amount, damages, pushes, dismounts, used_hand,
-                        ) {
+                        if let Some(stab) =
+                            self.queue_player_stab(k, amount, damages, pushes, dismounts, used_hand)
+                        {
                             self.stabbed.insert(key, now);
                             on_players.push(stab);
                         }
