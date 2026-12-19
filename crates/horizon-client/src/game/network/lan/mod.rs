@@ -220,6 +220,10 @@ impl LanHost {
     /// teleport into another region): the other half of [`LanHost::give_player_kit`]. None when no such player
     /// is here.
     pub(super) fn take_player_kit(&mut self, conn: u32, dim: super::Dim) -> Option<PlayerKit> {
+        // Hidden virtual operators stay pinned to the server-thread hub and never hand off.
+        if self.hub.guest(conn).is_some_and(|g| g.is_virtual_operator()) {
+            return None;
+        }
         let guest = self.hub.hand_guests(&[conn]).pop()?;
         self.hub.keep_scoreboard_away(&guest);
         let id = guest.entity_id as u32;
@@ -389,6 +393,31 @@ pub(super) fn baby_index(species: Species) -> Option<u8> {
     }
 }
 
+/// The id of `name` in `registry`: a name already carrying a namespace is
+/// asked for as it stands (`pack_variants::qualified`'s rule, for a pack's
+/// or mod's `mypack:ghost`); a bare name gets its `minecraft:` prefix built
+/// on the stack: the names asked for here are short statics (variant names of
+/// the common farm animals, asked once per mob per tick), and a name too
+/// long for the buffer falls back to the allocation it replaces.
+fn sync_named_id(sync: &SyncData, registry: &str, name: &str) -> Option<i32> {
+    if name.contains(':') {
+        return sync.id(registry, name);
+    }
+    const PREFIX: &[u8] = b"minecraft:";
+    let mut buf = [0u8; 64];
+    match buf.get_mut(..PREFIX.len() + name.len()) {
+        Some(slot) => {
+            slot[..PREFIX.len()].copy_from_slice(PREFIX);
+            slot[PREFIX.len()..].copy_from_slice(name.as_bytes());
+            match std::str::from_utf8(slot) {
+                Ok(full) => sync.id(registry, full),
+                Err(_) => sync.id(registry, &format!("minecraft:{name}")),
+            }
+        }
+        None => sync.id(registry, &format!("minecraft:{name}")),
+    }
+}
+
 /// The variant and look entries of `mob_meta`'s mobs (registry holders, the
 /// fish's, the bee's, the copper golem's weathering...), in a match of their
 /// own: `mob_meta`'s arms hold these mobs' other entries.
@@ -399,12 +428,7 @@ fn mob_variant_meta(
     defaults: &mut Vec<(u8, i32, Value)>,
 ) {
     let (kind, e) = (m.kind.id.as_str(), &m.extra);
-    let id = |registry: &str, name: &str| {
-        sync.id(
-            registry,
-            &horizon_client::mobs::pack_variants::qualified(name),
-        )
-    };
+    let id = |registry: &str, name: &str| sync_named_id(sync, registry, name);
     match kind {
         // Axolotl.DATA_VARIANT (after AgeableMob's two).
         "minecraft:axolotl" => {
@@ -435,8 +459,11 @@ fn mob_variant_meta(
             // Each registry's default (`define(DATA_VARIANT_ID, ... TEMPERATE)`)
             // stays out of the pairing data, as other default values do.
             let name = horizon_client::mobs::finalize::variant_name(m.species(), e.variant);
-            if let Some(v) = id(registry, name)
-                && name != "temperate"
+            let name = horizon_client::mobs::pack_variants::short(name);
+            // The default variant's lookup is the defaults one below: asking
+            // twice (the common case) only to discard the first answer.
+            if name != "temperate"
+                && let Some(v) = id(registry, name)
             {
                 meta.push((index, serializer, Value::Id(v)));
             }
@@ -674,12 +701,7 @@ pub(super) fn mob_meta_sync(
         }
     }
     let e = &m.extra;
-    let id = |registry: &str, name: &str| {
-        sync.id(
-            registry,
-            &horizon_client::mobs::pack_variants::qualified(name),
-        )
-    };
+    let id = |registry: &str, name: &str| sync_named_id(sync, registry, name);
     // Pig.DATA_BOOST_TIME and Strider.DATA_BOOST_TIME (18, the first entry
     // after AgeableMob's two). The total `boost()` stored in `counter2`.
     // The default 0 is not registered: vanilla never writes it back, and the
@@ -1351,9 +1373,17 @@ fn mob_equipment(
     hub: &mut Hub,
     out: &mut Vec<(u8, Option<horizon_protocol::item::Stack>)>,
 ) {
-    for (slot, stack) in m.equipment_stacks().into_iter().enumerate() {
-        if stack.is_some() {
-            out.push((slot as u8, hub.stack(&stack)));
+    // `equipment_stacks` per slot, without cloning every slot (and cloning
+    // a plain stack only to discard `stored_stack`'s answer) for mobs that
+    // wear nothing: the stored overlay where it has one, else the kept stack.
+    for slot in 0..8u8 {
+        match horizon_client::mobs::finalize::stored_stack(m, usize::from(slot)) {
+            Some(stack) => out.push((slot, hub.stack(&Some(stack)))),
+            None => {
+                if let Some(stack) = m.extra.slot_stack(usize::from(slot)) {
+                    out.push((slot, hub.stack(&Some(stack.clone()))));
+                }
+            }
         }
     }
 }
@@ -2100,7 +2130,7 @@ impl Game<'_> {
     /// live record, independently of the dirty entries sent to their client.
     pub(super) fn save_connected_guest_statistics(&self, host: &LanHost) {
         for guest in &host.hub.guests {
-            if !guest.placed || guest.released {
+            if !guest.placed || guest.released || !guest.participates_in_player_simulation() {
                 continue;
             }
             let Some(uuid) = self.records_uuid(host, guest.uuid) else {
@@ -2415,7 +2445,8 @@ impl Game<'_> {
             let idle = idle_at(d.position);
             let place = super::lan_idle::Place {
                 position: [d.position.x, d.position.y, d.position.z],
-                rotation: (d.rotation[0], d.rotation[1], d.rotation[0]),
+                // Entity.getYHeadRot is 0 for an item, which never sets it.
+                rotation: (d.rotation[0], d.rotation[1], 0.0),
                 on_ground: d.on_ground,
                 velocity: [d.velocity.x, d.velocity.y, d.velocity.z],
             };
@@ -2464,7 +2495,8 @@ impl Game<'_> {
             e.idle = idle_at(o.position);
             e.on_ground = o.on_ground;
             e.velocity = [o.velocity.x, o.velocity.y, o.velocity.z];
-            (e.yaw, e.pitch, e.head_yaw) = (o.rotation[0], o.rotation[1], o.rotation[0]);
+            // Entity.getYHeadRot is 0 for an orb, which never sets it.
+            (e.yaw, e.pitch, e.head_yaw) = (o.rotation[0], o.rotation[1], 0.0);
             // ExperienceOrb.DATA_VALUE.
             e.meta.push((8, serializer::INT, Value::Int(o.value)));
         }
@@ -2796,6 +2828,15 @@ impl Game<'_> {
                 HostEvent::Left(mut guest) => {
                     if !guest.participates_online() {
                         self.with_lan_lifted(|game, host| game.cleanup_fake_player(host, &guest))?;
+                        if guest.is_virtual_operator() {
+                            self.forget_node_answers(Some(guest.uuid));
+                            if !guest.left_reason.is_empty() {
+                                crate::game::dedicated::log(
+                                    "WARN",
+                                    &format!("[vop] despawned: {}", guest.left_reason),
+                                );
+                            }
+                        }
                         self.native_guest_left(&guest);
                         continue;
                     }

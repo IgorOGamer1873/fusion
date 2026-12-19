@@ -612,6 +612,7 @@ mod tests {
                 fact("minecraft:stone_slab", Fluid::None, 0, sturdy_down),
                 fact("minecraft:water", Fluid::Water, 4, 0),
             ],
+            contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),

@@ -515,7 +515,7 @@ For mods that run where the world is simulated: a dedicated server, a LAN host, 
   key, value, flags)`; set `handled` to skip the block's own random tick.
 - **`tick_block(ticks, dimension, pos, state, handled)`** (on `GameLevel`): a due scheduled tick of a block
   that is still there (`ServerLevel.tickBlock`), before its own `tick`; the same contract as `random_tick`.
-- **`explosion_detonate(dimension, center, blocks, entities)`**: the positions an explosion is about to
+- **`explosion_detonate(dimension, center, tnt_owner, blocks, entities)`**: the positions an explosion is about to
   break and the entities in its box, before any is hit; take out the ones to spare (not hurt, not pushed).
 - **`explosion_knockback(dimension, center, blocks, entity, knockback_velocity)`**: a server explosion's
   calculated velocity, before it is added to the entity. Replace `knockback_velocity` to change the push;
@@ -685,14 +685,16 @@ handle, an entity the client doesn't track and a level it doesn't show:
   is. It reads on a client too, from the client's own copy of the level. It costs what one entity's push by that block
   does: up to twelve block reads around `pos` (the four neighbours and below them; falling fluid also checks
   their faces), with no allocation, plus the `fluid_flow` listeners.
-- `level.weather(host)` reads rain and thunder levels on **both sides**, using the shared `Host` from server,
-  render, screen or mouse hooks. It returns `Some((rain, thunder))`, each 0.0 to 1.0, at partial tick 1.0
-  (`Level.getRainLevel` / `getThunderLevel`, with thunder scaled by rain). Both are 0 where the level cannot have
-  weather. A server can read any open level, including parked levels; a client reads only its current synchronized
-  level after login. Stale handles and unavailable levels return `None`; the read never loads a level.
+- `level.weather(host)`, `is_raining` (`Level.isRaining`) and `is_thundering` (`Level.isThundering`) read rain and
+  thunder on **both sides**, using the shared `Host` from server, render, screen or mouse hooks. `weather` returns
+  `Some((rain, thunder))`, each 0.0 to 1.0, at partial tick 1.0 (`Level.getRainLevel` / `getThunderLevel`, with thunder
+  scaled by rain); `is_raining` and `is_thundering` return whether the level is currently raining (`rain > 0.2`) or
+  thundering (`thunder > 0.9`, where weather is enabled). Both are 0 / `false` where the level cannot have weather. A
+  server can read any open level, including parked levels; a client reads only its current synchronized level after
+  login. Stale handles and unavailable levels return `None`; the read never loads a level.
 - `level.seed(host)`, `difficulty` (`"normal"`, as `/difficulty` names it), `game_rule(host, "keep_inventory")` (a
-  `GameRuleValue`, `Bool` or `Int`; None for an unknown rule), `game_rules` (every rule as a `minecraft:` id and its
-  value), `is_raining` and `is_thundering` read its server settings.
+  `GameRuleValue`, `Bool` or `Int`; None for an unknown rule) and `game_rules` (every rule as a `minecraft:` id and its
+  value) read its server settings.
   `level.is_raining_at(host, pos)` (`Level.isRainingAt`) asks about one position of any open level: it rains there, the
   position has full sky light with nothing motion-blocking or fluid above it, and its biome's precipitation at that
   height is rain (not snow or none). It is `None` where the block read is, an unloaded chunk or a `y` outside the

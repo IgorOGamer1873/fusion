@@ -4593,6 +4593,7 @@ mod tests {
             armor_toughness: 0.0,
             knockback_resistance: 0.0,
             jump_strength: 0.42,
+            spawn_reinforcements: 0.0,
             attributes: Arc::default(),
             item_stack_limits: Default::default(),
             attribute_bounds: Default::default(),
@@ -6521,6 +6522,9 @@ mod texture_table_tests {
         crate::mobs::pack_variants::install_synced_looks(
             &horizon_protocol::registry::Dynamic::default(),
         );
+        // A new configuration's looks replace the drawn ones at once: the pale
+        // wolf is vanilla's own again (`wolf_variant/pale`'s wild asset).
+        assert_eq!(body(&pale).1, "entity/wolf/wolf");
     }
 
     #[test]
