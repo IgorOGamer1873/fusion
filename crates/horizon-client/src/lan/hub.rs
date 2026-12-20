@@ -4727,8 +4727,15 @@ impl Hub {
         world: &'w World,
         streaming: Option<&crate::streaming::Streaming>,
     ) -> Option<Batch<'w>> {
+        const CHUNK_BACKPRESSURE_BYTES: usize = 256 << 10;
         let budget = self.guests.update(i, |g| {
             if self.ticks <= g.placed_at + 1 || g.unacknowledged >= g.max_unacknowledged {
+                return None;
+            }
+            if g.address != super::conn::MEMORY_ADDRESS
+                && g.sender.pending.load(std::sync::atomic::Ordering::Relaxed)
+                    >= CHUNK_BACKPRESSURE_BYTES
+            {
                 return None;
             }
             g.batch_quota = (g.batch_quota + g.chunks_per_tick).min(g.chunks_per_tick.max(1.0));
@@ -5577,8 +5584,86 @@ impl Hub {
             }
         }
         drop(viewers);
+        const MOB_BACKPRESSURE_LOW_BYTES: usize = 64 << 10;
+        const MOB_BACKPRESSURE_HIGH_BYTES: usize = 256 << 10;
+        const MOB_BACKPRESSURE_LOW_PINGS: u64 = 15;
+        const MOB_BACKPRESSURE_HIGH_PINGS: u64 = 40;
+        let any_congested = self.guests.iter().filter(|g| here(g)).any(|g| {
+            g.address != super::conn::MEMORY_ADDRESS
+                && (g.sender.pending.load(std::sync::atomic::Ordering::Relaxed)
+                    >= MOB_BACKPRESSURE_LOW_BYTES
+                    || g.record
+                        .as_deref()
+                        .is_some_and(|r| r.unanswered() >= MOB_BACKPRESSURE_LOW_PINGS))
+        });
+        let throttlable_mobs: Option<crate::fast_hash::FxHashSet<i32>> = any_congested.then(|| {
+            entities
+                .iter()
+                .filter(|e| e.stepped && e.kind != "minecraft:player")
+                .map(|e| e.id)
+                .collect()
+        });
+        let tick_now = self.ticks;
         for (g, out) in self.guests.iter().filter(|g| here(g)).zip(outs.iter_mut()) {
             self.hold_sound_removals(g.conn, out);
+            if let Some(mobs) = throttlable_mobs.as_ref()
+                && g.address != super::conn::MEMORY_ADDRESS
+            {
+                let pending = g.sender.pending.load(std::sync::atomic::Ordering::Relaxed);
+                let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
+                let severe = pending >= MOB_BACKPRESSURE_HIGH_BYTES
+                    || unanswered >= MOB_BACKPRESSURE_HIGH_PINGS;
+                let moderate = severe
+                    || pending >= MOB_BACKPRESSURE_LOW_BYTES
+                    || unanswered >= MOB_BACKPRESSURE_LOW_PINGS;
+                if moderate {
+                    let keep_packet = |packet: &[u8]| -> bool {
+                        let mut r = horizon_protocol::buf::Reader::new(packet);
+                        let Ok(pkt_id) = r.varint() else {
+                            return true;
+                        };
+                        use horizon_protocol::ids::play::clientbound as pid;
+                        let is_motion_or_rot = matches!(
+                            pkt_id,
+                            pid::SET_ENTITY_MOTION | pid::ROTATE_HEAD | pid::MOVE_ENTITY_ROT
+                        );
+                        let is_delta_move =
+                            matches!(pkt_id, pid::MOVE_ENTITY_POS | pid::MOVE_ENTITY_POS_ROT);
+                        if !is_motion_or_rot && !(severe && is_delta_move) {
+                            return true;
+                        }
+                        let Ok(entity_id) = r.varint() else {
+                            return true;
+                        };
+                        if !mobs.contains(&entity_id) {
+                            return true;
+                        }
+                        if severe {
+                            is_delta_move
+                                && (tick_now.wrapping_add(entity_id as u64)).is_multiple_of(4)
+                        } else {
+                            (tick_now.wrapping_add(entity_id as u64)).is_multiple_of(4)
+                        }
+                    };
+                    let mut filtered = Vec::with_capacity(out.len());
+                    for body in out.drain(..) {
+                        if matches!(body, super::Body::Run(_)) {
+                            if body.packets().iter().all(|p| keep_packet(p)) {
+                                filtered.push(body);
+                            } else {
+                                for packet in body.into_packets() {
+                                    if keep_packet(&packet) {
+                                        filtered.push(super::Body::Owned(packet));
+                                    }
+                                }
+                            }
+                        } else if keep_packet(&body) {
+                            filtered.push(body);
+                        }
+                    }
+                    *out = filtered;
+                }
+            }
             g.sender.send_many(out.drain(..));
         }
         let ticks = self.ticks;
@@ -6397,7 +6482,7 @@ impl Hub {
                         if g.unacknowledged == 0 {
                             g.batch_quota = 1.0;
                         }
-                        g.max_unacknowledged = 10;
+                        g.max_unacknowledged = (g.max_unacknowledged + 1).min(10);
                     });
                 }
                 S::Pong(p) => {
@@ -6778,8 +6863,20 @@ impl Hub {
         }
         // updateAwaitingTeleport: moves wait for the client to accept the
         // teleport, which is sent again after 20 ticks without an answer.
+        // Extend the resend timer when outbound congestion / unanswered pings show
+        // the prior teleport has not round-tripped yet, so rotating the teleport ID
+        // cannot livelock `awaiting_teleport`.
         if let Some((_, at)) = g.awaiting_teleport {
-            if self.ticks.saturating_sub(g.teleport_tick) > 20 {
+            let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
+            let pending = g.sender.pending.load(std::sync::atomic::Ordering::Relaxed);
+            let mut wait = 20u64;
+            if unanswered > 10 {
+                wait = wait.max(unanswered.saturating_add(15).min(200));
+            }
+            if pending >= 64 << 10 {
+                wait = wait.max(60);
+            }
+            if self.ticks.saturating_sub(g.teleport_tick) > wait {
                 let claim = pos.unwrap_or(g.position);
                 self.note_pullback(i, Cause::Unanswered, at, claim, ctx);
                 self.resend_teleport(i, Some(at));

@@ -50,8 +50,12 @@ impl Hub {
             return;
         }
         // What the tick sent the players that changes their movement went out before this ping.
+        let dimension = self.config.dimension.clone();
         let ticks = self.ticks;
         self.guests.update_all(|g| {
+            if g.dimension != dimension {
+                return;
+            }
             let changes = g
                 .changes
                 .get_mut()
@@ -84,7 +88,11 @@ impl Hub {
                 id: self.ticks as u32 as i32,
             },
         );
-        for g in self.guests.iter().filter(|g| g.placed) {
+        for g in self
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.dimension == self.config.dimension)
+        {
             g.send(&ping);
         }
     }

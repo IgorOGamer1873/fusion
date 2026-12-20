@@ -100,3 +100,451 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
         assert_eq!(level > 0.0, !answers, "answers: {answers}");
     }
 }
+
+#[test]
+fn anticheat_ping_only_pings_guests_in_hub_dimension() {
+    use horizon_anticheat::Config;
+    let (mut hub, rx) = hub_with_a_guest();
+    let config = Config {
+        log: String::new(),
+        ..Config::default()
+    };
+    hub.set_anticheat(config);
+    hub.guests.update(0, |g| {
+        g.dimension = "minecraft:the_end".into();
+        g.record.get_or_insert_default();
+    });
+    hub.config.dimension = "minecraft:overworld".into();
+    hub.ticks = 10;
+    hub.anticheat_ping();
+    assert_eq!(hub.guests[0].record.as_ref().unwrap().unanswered(), 0);
+    assert!(rx.try_recv().is_err());
+
+    hub.config.dimension = "minecraft:the_end".into();
+    hub.ticks = 11;
+    hub.anticheat_ping();
+    assert_eq!(hub.guests[0].record.as_ref().unwrap().unanswered(), 1);
+    assert!(rx.try_recv().is_ok());
+}
+
+#[test]
+fn awaiting_teleport_resend_waits_for_congested_backlog() {
+    use horizon_anticheat::Config;
+    use horizon_protocol::packets::play::{AcceptTeleportation, MovePlayerPos};
+    let (mut hub, _rx) = hub_with_a_guest();
+    let config = Config {
+        log: String::new(),
+        ..Config::default()
+    };
+    hub.set_anticheat(config);
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.landing = false;
+    });
+    hub.ticks = 100;
+    hub.resend_teleport(0, Some([10.0, 64.0, 10.0]));
+    let first_id = hub.guests[0].awaiting_teleport.unwrap().0;
+
+    // Simulate 40 unanswered pings (queue delay > 20 ticks).
+    hub.guests.update(0, |g| {
+        let rec = g.record.get_or_insert_default();
+        for t in 1..=40 {
+            rec.pinged(t);
+        }
+    });
+    // 25 ticks later: must NOT rotate teleport_counter while backlog is 40 ticks.
+    hub.ticks = 125;
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::MovePlayerPos(MovePlayerPos {
+                x: 10.0,
+                y: 64.0,
+                z: 10.0,
+                flags: 1,
+            })));
+    });
+    let _ = drain(&mut hub);
+    assert_eq!(
+        hub.guests[0].awaiting_teleport.map(|(id, _)| id),
+        Some(first_id),
+        "teleport ID rotated while outbound queue was congested"
+    );
+
+    // Delayed AcceptTeleportation(first_id) now clears awaiting_teleport cleanly.
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::AcceptTeleportation(
+                AcceptTeleportation {
+                    id: first_id,
+                    x: 10.0,
+                    y: 64.0,
+                    z: 10.0,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+            )));
+    });
+    let _ = drain(&mut hub);
+    assert!(hub.guests[0].awaiting_teleport.is_none());
+}
+
+#[test]
+fn chunk_batch_backpressure_and_congested_mob_throttling() {
+    use crate::lan::entity::EntityState;
+    use horizon_client_render::chunk::Chunk;
+    use horizon_protocol::ids::play::clientbound as pid;
+    use horizon_protocol::packets::play::ChunkBatchReceived;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::atomic::Ordering;
+
+    let (mut hub, rx) = hub_with_a_guest();
+    // Smooth max_unacknowledged ramp: 1 -> 2 (not jumping 1 -> 10 on first ACK).
+    assert_eq!(hub.guests[0].max_unacknowledged, 1);
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::ChunkBatchReceived(
+                ChunkBatchReceived {
+                    chunks_per_tick: 64.0,
+                },
+            )));
+    });
+    let _ = drain(&mut hub);
+    assert_eq!(hub.guests[0].max_unacknowledged, 2);
+
+    // Pause next_batch when network guest pending >= 256 KiB.
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.lit = true;
+    world.chunks.insert((0, 0), chunk.into());
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 25565);
+        g.placed_at = 0;
+        g.unacknowledged = 0;
+        g.chunk_queue.clear();
+        g.chunk_queue.push((0, 0));
+        g.sender.pending.store(300 << 10, Ordering::Relaxed);
+    });
+    hub.ticks = 10;
+    assert!(hub.next_batch(0, &world, None).is_none());
+    hub.guests[0].sender.pending.store(0, Ordering::Relaxed);
+    assert!(hub.next_batch(0, &world, None).is_some());
+
+    // Congested viewer throttles redundant non-player living-mob motion/head updates
+    // while never dropping player updates.
+    hub.guests.update(0, |g| {
+        g.position = [0.5, 64.0, 0.5];
+        g.sent_chunks.insert((0, 0));
+    });
+    hub.entity_types.insert("minecraft:sheep".into(), 100);
+    hub.entity_types.insert("minecraft:player".into(), 149);
+    let mut sheep = EntityState::default();
+    sheep.reset(500, 500, "minecraft:sheep");
+    sheep.position = [2.0, 64.0, 2.0];
+    sheep.stepped = true;
+    sheep.velocity = [0.2, 0.0, 0.1];
+    sheep.head_yaw = 45.0;
+    let mut player = EntityState::default();
+    player.reset(501, 501, "minecraft:player");
+    player.position = [2.0, 64.0, 2.0];
+    player.stepped = true;
+    player.velocity = [0.2, 0.0, 0.1];
+    player.head_yaw = 45.0;
+
+    let mut next_entity = 1000;
+    let border = crate::worldborder::WorldBorder::default();
+    let initial = [sheep.clone(), player.clone()];
+    let mut ctx = TickCtx {
+        sea_level: 63,
+        world: &mut world,
+        entities: &initial,
+        next_entity: &mut next_entity,
+        spawn: [0.5, 64.0, 0.5],
+        spawn_angle: [0.0; 2],
+        spawn_dimension: "minecraft:overworld",
+        difficulty: 2,
+        difficulty_locked: false,
+        clock_rate: 1.0,
+        tick_rate: 20.0,
+        tick_frozen: false,
+        tick_steps: Default::default(),
+        collision: None,
+        border: &border,
+        streaming: None,
+    };
+    // Initial pairing tick (uncongested)
+    hub.guests[0].sender.pending.store(0, Ordering::Relaxed);
+    hub.track_entities(&mut ctx);
+    while rx.try_recv().is_ok() {}
+
+    // Next 3 ticks (uncongested baseline): verify sheep emits motion/head updates normally
+    // (living mobs have update_interval = 3).
+    let mut baseline_sheep = 0usize;
+    for step in 0..3u64 {
+        sheep.velocity = [0.25 + step as f64 * 0.05, 0.0, 0.15];
+        sheep.head_yaw = 60.0 + step as f32 * 15.0;
+        sheep.needs_sync = true;
+        player.velocity = [0.25 + step as f64 * 0.05, 0.0, 0.15];
+        player.head_yaw = 60.0 + step as f32 * 15.0;
+        player.needs_sync = true;
+        let baseline = [sheep.clone(), player.clone()];
+        let mut ctx_base = TickCtx {
+            sea_level: 63,
+            world: &mut world,
+            entities: &baseline,
+            next_entity: &mut next_entity,
+            spawn: [0.5, 64.0, 0.5],
+            spawn_angle: [0.0; 2],
+            spawn_dimension: "minecraft:overworld",
+            difficulty: 2,
+            difficulty_locked: false,
+            clock_rate: 1.0,
+            tick_rate: 20.0,
+            tick_frozen: false,
+            tick_steps: Default::default(),
+            collision: None,
+            border: &border,
+            streaming: None,
+        };
+        hub.ticks = 11 + step;
+        hub.track_entities(&mut ctx_base);
+        while let Ok(out) = rx.try_recv() {
+            let bodies: Vec<Vec<u8>> = match out {
+                crate::lan::Out::Packet(b) => vec![b],
+                crate::lan::Out::Packets(bs) => bs,
+                _ => continue,
+            };
+            for body in bodies {
+                let mut r = horizon_protocol::buf::Reader::new(&body);
+                let Ok(pkt_id) = r.varint() else { continue };
+                if matches!(pkt_id, pid::SET_ENTITY_MOTION | pid::ROTATE_HEAD) {
+                    let Ok(eid) = r.varint() else { continue };
+                    if eid == 500 {
+                        baseline_sheep += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        baseline_sheep > 0,
+        "uncongested baseline should emit sheep motion/head updates"
+    );
+
+    // Next 3 ticks under severe congestion: mutate velocity & head yaw for both.
+    hub.guests[0]
+        .sender
+        .pending
+        .store(300 << 10, Ordering::Relaxed);
+    let mut sheep_motion_or_head = 0usize;
+    let mut player_motion_or_head = 0usize;
+    for step in 0..3u64 {
+        sheep.velocity = [0.45 + step as f64 * 0.05, 0.0, -0.15];
+        sheep.head_yaw = 120.0 + step as f32 * 15.0;
+        sheep.needs_sync = true;
+        player.velocity = [0.45 + step as f64 * 0.05, 0.0, -0.15];
+        player.head_yaw = 120.0 + step as f32 * 15.0;
+        player.needs_sync = true;
+        let entities = [sheep.clone(), player.clone()];
+        let mut ctx = TickCtx {
+            sea_level: 63,
+            world: &mut world,
+            entities: &entities,
+            next_entity: &mut next_entity,
+            spawn: [0.5, 64.0, 0.5],
+            spawn_angle: [0.0; 2],
+            spawn_dimension: "minecraft:overworld",
+            difficulty: 2,
+            difficulty_locked: false,
+            clock_rate: 1.0,
+            tick_rate: 20.0,
+            tick_frozen: false,
+            tick_steps: Default::default(),
+            collision: None,
+            border: &border,
+            streaming: None,
+        };
+        hub.ticks = 14 + step;
+        hub.track_entities(&mut ctx);
+        while let Ok(out) = rx.try_recv() {
+            let bodies: Vec<Vec<u8>> = match out {
+                crate::lan::Out::Packet(b) => vec![b],
+                crate::lan::Out::Packets(bs) => bs,
+                _ => continue,
+            };
+            for body in bodies {
+                let mut r = horizon_protocol::buf::Reader::new(&body);
+                let Ok(pkt_id) = r.varint() else { continue };
+                let eid = r.varint().unwrap_or(-1);
+                if matches!(pkt_id, pid::SET_ENTITY_MOTION | pid::ROTATE_HEAD) {
+                    if eid == 500 {
+                        sheep_motion_or_head += 1;
+                    } else if eid == 501 {
+                        player_motion_or_head += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        sheep_motion_or_head, 0,
+        "severe congestion must suppress non-player living-mob motion/head spam"
+    );
+    assert!(
+        player_motion_or_head > 0,
+        "player motion/head packets must never be throttled"
+    );
+}
+
+#[test]
+fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
+    use crate::lan::entity::EntityState;
+    use std::sync::atomic::Ordering;
+
+    let (mut hub, rx) = hub_with_a_guest();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    hub.guests.update(0, |g| {
+        g.position = [8.0, 64.0, 8.0];
+        for cx in -4..=4 {
+            for cz in -4..=4 {
+                g.sent_chunks.insert((cx, cz));
+            }
+        }
+    });
+    hub.entity_types.insert("minecraft:sheep".into(), 100);
+    hub.entity_types.insert("minecraft:cow".into(), 26);
+
+    // Reproduce dense animal pen (130 sheep + 79 cows; 95 in chunk (0,0), 109 within 32 blocks).
+    let mut mobs = Vec::with_capacity(209);
+    for i in 0..209usize {
+        let mut e = EntityState::default();
+        let id = 1000 + i as i32;
+        let kind = if i < 130 {
+            "minecraft:sheep"
+        } else {
+            "minecraft:cow"
+        };
+        e.reset(id, id as u128, kind);
+        let (x, z) = if i < 95 {
+            (4.0 + (i % 10) as f64 * 0.7, 4.0 + (i / 10) as f64 * 0.7)
+        } else if i < 109 {
+            (20.0 + (i - 95) as f64 * 0.8, 12.0)
+        } else {
+            let k = i - 109;
+            (36.0 + (k % 10) as f64 * 2.0, -20.0 + (k / 10) as f64 * 4.0)
+        };
+        e.position = [x, 64.0, z];
+        e.stepped = true;
+        mobs.push(e);
+    }
+
+    let mut next_entity = 5000u32;
+    let border = crate::worldborder::WorldBorder::default();
+
+    let run_window = |hub: &mut Hub,
+                      world: &mut World,
+                      mobs: &mut [EntityState],
+                      next_entity: &mut u32,
+                      pending_bytes: usize,
+                      start_tick: u64,
+                      ticks: u64|
+     -> (usize, usize) {
+        hub.guests[0]
+            .sender
+            .pending
+            .store(pending_bytes, Ordering::Relaxed);
+        let mut total_bytes = 0usize;
+        let mut total_packets = 0usize;
+        for step in 0..ticks {
+            for (i, m) in mobs.iter_mut().enumerate() {
+                let phase = (step + i as u64) as f64;
+                m.position[0] += (phase * 0.37).sin() * 0.04;
+                m.position[2] += (phase * 0.53).cos() * 0.04;
+                m.velocity = [
+                    (phase * 0.21).cos() * 0.08,
+                    0.0,
+                    (phase * 0.29).sin() * 0.08,
+                ];
+                m.head_yaw = ((step * 17 + i as u64 * 13) % 360) as f32;
+                m.needs_sync = true;
+            }
+            let mut ctx = TickCtx {
+                sea_level: 63,
+                world,
+                entities: mobs,
+                next_entity,
+                spawn: [8.0, 64.0, 8.0],
+                spawn_angle: [0.0; 2],
+                spawn_dimension: "minecraft:overworld",
+                difficulty: 2,
+                difficulty_locked: false,
+                clock_rate: 1.0,
+                tick_rate: 20.0,
+                tick_frozen: false,
+                tick_steps: Default::default(),
+                collision: None,
+                border: &border,
+                streaming: None,
+            };
+            hub.ticks = start_tick + step;
+            hub.track_entities(&mut ctx);
+            while let Ok(out) = rx.try_recv() {
+                let bodies: Vec<Vec<u8>> = match out {
+                    crate::lan::Out::Packet(b) => vec![b],
+                    crate::lan::Out::Packets(bs) => bs,
+                    _ => continue,
+                };
+                for body in bodies {
+                    total_packets += 1;
+                    total_bytes += body.len() + 2;
+                }
+            }
+        }
+        (total_packets, total_bytes)
+    };
+
+    let (spawn_pkts, _) = run_window(&mut hub, &mut world, &mut mobs, &mut next_entity, 0, 1, 1);
+    assert!(
+        spawn_pkts >= 209,
+        "all 209 animals must be spawned/tracked without culling (got {spawn_pkts})"
+    );
+
+    let (pkts_free, bytes_free) =
+        run_window(&mut hub, &mut world, &mut mobs, &mut next_entity, 0, 10, 60);
+    let (pkts_mild, bytes_mild) = run_window(
+        &mut hub,
+        &mut world,
+        &mut mobs,
+        &mut next_entity,
+        128 << 10,
+        100,
+        60,
+    );
+    let (pkts_severe, bytes_severe) = run_window(
+        &mut hub,
+        &mut world,
+        &mut mobs,
+        &mut next_entity,
+        300 << 10,
+        200,
+        60,
+    );
+
+    eprintln!(
+        "209-mob 3s outbound: free={pkts_free} pkts / {bytes_free} B ({:.1} KiB/s), \
+         mild={pkts_mild} pkts / {bytes_mild} B ({:.1} KiB/s), \
+         severe={pkts_severe} pkts / {bytes_severe} B ({:.1} KiB/s)",
+        bytes_free as f64 / 3072.0,
+        bytes_mild as f64 / 3072.0,
+        bytes_severe as f64 / 3072.0,
+    );
+
+    assert!(
+        bytes_mild < bytes_free / 2,
+        "mild congestion must cut dense-mob bytes by >50% (free={bytes_free}, mild={bytes_mild})"
+    );
+    assert!(
+        bytes_severe < bytes_free * 2 / 5,
+        "severe congestion must cut dense-mob bytes by >60% (free={bytes_free}, severe={bytes_severe})"
+    );
+}
