@@ -305,14 +305,6 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         {
             return Err("the requested GPU culling mode is not active on this adapter".into());
         }
-        report.metric(
-            horizon_bench::autotune::CULLING_METRIC,
-            &[if renderer["gpu_culling"].as_bool() == Some(true) {
-                1.0
-            } else {
-                0.0
-            }],
-        );
     }
     report.hardware.gpu = Some(horizon_bench::Gpu {
         name: text(&renderer["gpu"]),

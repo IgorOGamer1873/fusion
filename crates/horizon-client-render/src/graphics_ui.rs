@@ -21,9 +21,8 @@ use crate::{
 
 mod benchmark;
 pub use benchmark::{
-    BenchmarkAction, BenchmarkChange, BenchmarkComparison, BenchmarkLimit, BenchmarkOutcome,
-    BenchmarkPreset, BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkRow,
-    BenchmarkView,
+    BenchmarkAction, BenchmarkChange, BenchmarkLimit, BenchmarkOutcome, BenchmarkPreset,
+    BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkRow, BenchmarkView,
 };
 
 /// The language key of the screen's name.

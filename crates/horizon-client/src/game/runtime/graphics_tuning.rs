@@ -1,15 +1,15 @@
 //! Supervises graphics benchmark workers without giving them the player's game directory.
 use horizon_bench::autotune::{
-    Basis, Comparison, Failure, Identity, Limit, Mode, Outcome, Preset, Profile, SESSION_VERSION,
+    Basis, Failure, Identity, Limit, Mode, Outcome, Preset, Profile, SESSION_VERSION,
     Session,
 };
 use horizon_bench::{Gpu, Report};
 use horizon_client::benchmark::{
     WORLD, WORLD_GENERATION_FILE, WORLD_PROGRESS_FILE, WORLD_SCENARIO, WorldGeneration,
 };
-use horizon_client::graphics::{GpuCullingMode, Graphics, GraphicsApi};
+use horizon_client::graphics::{Graphics, GraphicsApi};
 use horizon_client::graphics_ui::{
-    BenchmarkAction, BenchmarkChange, BenchmarkComparison, BenchmarkLimit, BenchmarkOutcome,
+    BenchmarkAction, BenchmarkChange, BenchmarkLimit, BenchmarkOutcome,
     BenchmarkPreset, BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkView,
 };
 use horizon_client::settings::Settings;
@@ -111,7 +111,6 @@ impl Journal {
         let scratch = Scratch::new(&self.dir)?;
         let profile = Profile {
             graphics_api: "auto".into(),
-            gpu_culling: "auto".into(),
             render_distance: radius,
         };
         prepare_worker(&scratch.0, &profile).map_err(io::Error::other)?;
@@ -307,7 +306,8 @@ fn prepare_worker(dir: &Path, profile: &Profile) -> Result<(), String> {
     };
     fs::write(
         dir.join(horizon_client::graphics::FILE),
-        format!("graphicsApi:{api}\ngpuCulling:{}\n", profile.gpu_culling),
+        // GPU culling stays on auto: the benchmark never changes it.
+        format!("graphicsApi:{api}\ngpuCulling:auto\n"),
     )
     .map_err(|e| e.to_string())
 }
@@ -509,8 +509,6 @@ impl Tuning {
                     Preset::Quality => BenchmarkPreset::Quality,
                 },
                 render_distance: r.profile.render_distance,
-                api: api_label(&r.profile.graphics_api),
-                gpu_culling: culling_name(&r.profile.gpu_culling),
                 reason: match r.basis {
                     Basis::Holds60 => BenchmarkReason::Holds60,
                     Basis::HoldsRefresh { hz } => BenchmarkReason::HoldsRefresh { hz },
@@ -522,40 +520,33 @@ impl Tuning {
             })
             .collect();
         let status = if self.error {
-            "Could not access the local benchmark. Try again."
+            "Couldn't read results. Try again."
         } else if self.world_error {
-            "Could not prepare the benchmark world. Try again."
+            "Couldn't prepare the world. Try again."
         } else if self.running && self.progress.is_some() {
-            "Preparing benchmark world (one time)"
+            "Preparing the world (one time)"
         } else if self.running {
-            "Benchmark running. Close Horizon to pause it."
+            "Running. Close Horizon to pause."
         } else if self.session.as_ref().is_some_and(|s| !s.is_complete()) {
-            "Benchmark interrupted. It resumes at the next trial."
+            "Interrupted. It resumes next time."
         } else if presets.iter().any(|p| !p.changes.is_empty()) {
-            "Results ready. Choose a preset to apply."
+            "Done. Pick a preset below."
         } else if !presets.is_empty() {
-            "Your benchmark settings are up to date."
+            "Your settings match the results."
         } else if self.session.is_some() {
-            "No comparable result. See the failed trials below."
+            "No usable result. See below."
         } else if self.previous_hardware {
-            "Your GPU, driver, or game build changed. Run a new benchmark."
+            "Outdated results. Run a new benchmark."
         } else {
-            "No benchmark has run on this computer."
+            "No benchmark has run yet."
         };
         let results = self
             .session
             .iter()
-            .flat_map(|session| {
-                session
-                    .trials()
-                    .iter()
-                    .enumerate()
-                    .map(move |(i, trial)| (session, i, trial))
-            })
-            .map(|(session, i, trial)| BenchmarkResult {
+            .flat_map(Session::trials)
+            .map(|trial| BenchmarkResult {
                 api: api_label(&trial.profile.graphics_api),
                 render_distance: trial.profile.render_distance,
-                gpu_culling: culling_name(&trial.profile.gpu_culling),
                 outcome: match &trial.outcome {
                     None => BenchmarkOutcome::Pending,
                     Some(Outcome::Failed(reason)) => BenchmarkOutcome::Failed(match reason {
@@ -577,16 +568,6 @@ impl Tuning {
                             Limit::Even => BenchmarkLimit::Even,
                             Limit::Unknown => BenchmarkLimit::Unknown,
                         },
-                        worst_scene: match m.worst_scene_name() {
-                            "dense-terrain" => "Dense terrain",
-                            "entities" => "Entities",
-                            _ => "Particles and weather",
-                        },
-                        comparison: session.comparison(i).map(|c| match c {
-                            Comparison::Chosen => BenchmarkComparison::Chosen,
-                            Comparison::NoDifference => BenchmarkComparison::NoDifference,
-                            Comparison::Slower => BenchmarkComparison::Slower,
-                        }),
                     },
                 },
             })
@@ -609,7 +590,6 @@ impl Tuning {
 fn profile(g: &Graphics, render_distance: i32) -> Profile {
     Profile {
         graphics_api: g.api.name().into(),
-        gpu_culling: g.gpu_culling.name().into(),
         render_distance: render_distance.max(0) as u32,
     }
 }
@@ -621,14 +601,6 @@ fn api_label(api: &str) -> String {
         "opengl" => "OpenGL".into(),
         "metal" => "Metal".into(),
         other => other.into(),
-    }
-}
-
-fn culling_name(mode: &str) -> &'static str {
-    match mode {
-        "on" => "on",
-        "off" => "off",
-        _ => "auto",
     }
 }
 
@@ -657,15 +629,10 @@ fn changes(before: &Profile, after: &Profile) -> Vec<BenchmarkChange> {
             api_label(&after.graphics_api),
         );
     }
-    setting(
-        "GPU Culling",
-        before.gpu_culling.clone(),
-        after.gpu_culling.clone(),
-    );
     result
 }
 
-/// Sets the graphics options of a profile; the render distance belongs to the settings.
+/// Sets the graphics API of a profile; the render distance belongs to the settings.
 fn set_profile(g: &mut Graphics, profile: &Profile) -> bool {
     let api = if cfg!(target_os = "macos") && profile.graphics_api == "metal" {
         Some(GraphicsApi::Auto)
@@ -675,14 +642,7 @@ fn set_profile(g: &mut Graphics, profile: &Profile) -> bool {
     let Some(api) = api.filter(|a| GraphicsApi::choices().contains(a)) else {
         return false;
     };
-    let Some(culling) = GpuCullingMode::ALL
-        .into_iter()
-        .find(|m| m.name() == profile.gpu_culling)
-    else {
-        return false;
-    };
     g.api = api;
-    g.gpu_culling = culling;
     true
 }
 

@@ -1,6 +1,7 @@
 //! Local graphics trial planning. The caller persists the session before running each trial.
 //!
-//! A trial is one game process at one render distance, graphics API and GPU culling setting.
+//! A trial is one game process at one render distance and graphics API. GPU culling is never
+//! changed: every trial runs it on `auto`.
 //! The plan is a pure function of the trials so far: it compares the available APIs at a probe
 //! render distance, then fits frame time against render distance to find where each preset's
 //! frame-rate target is met, and checks those distances with real trials.
@@ -13,8 +14,6 @@ pub const SESSION_VERSION: u32 = 2;
 pub const WORKLOAD_REVISION: u32 = 2;
 pub const SCENES: [&str; 3] = ["dense-terrain", "entities", "particles-weather"];
 pub const LOAD_METRIC: &str = "startup.world_ms";
-/// 1 when the worker's renderer had GPU culling active, else 0.
-pub const CULLING_METRIC: &str = "renderer.gpu_culling";
 
 pub const MIN_RD: u32 = 2;
 pub const MAX_RD: u32 = 64;
@@ -22,6 +21,9 @@ pub const MAX_RD: u32 = 64;
 pub const PROBE_RD: u32 = 16;
 /// Quick measures no higher than this unless the cached world and the machine allow it.
 pub const QUICK_RD: u32 = 32;
+/// Render distances the search lands on are multiples of this from [`PERFORMANCE_RD`] up, so a
+/// result reads "40", not "41", and neighbouring trials aren't within noise of each other.
+const STEP: u32 = 4;
 /// Performance keeps at least this render distance while it can still hold [`TARGET_FPS`].
 pub const PERFORMANCE_RD: u32 = 8;
 pub const TARGET_FPS: f64 = 60.0;
@@ -38,21 +40,24 @@ const LIMIT_MARGIN: f64 = 1.15;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub graphics_api: String,
-    pub gpu_culling: String,
     pub render_distance: u32,
 }
 
 impl Profile {
-    fn with(&self, graphics_api: &str, gpu_culling: &str, render_distance: u32) -> Self {
+    fn with(&self, graphics_api: &str, render_distance: u32) -> Self {
         Self {
             graphics_api: graphics_api.into(),
-            gpu_culling: gpu_culling.into(),
             render_distance,
         }
     }
+}
 
-    fn same_settings(&self, other: &Self) -> bool {
-        self.graphics_api == other.graphics_api && self.gpu_culling == other.gpu_culling
+/// The search's render distances: multiples of [`STEP`] from [`PERFORMANCE_RD`] up.
+fn snap(rd: u32) -> u32 {
+    if rd < PERFORMANCE_RD {
+        rd
+    } else {
+        rd / STEP * STEP
     }
 }
 
@@ -109,14 +114,6 @@ impl Mode {
             Self::Thorough => 14,
         }
     }
-
-    /// How close to a threshold the search must bracket it before stopping.
-    fn tolerance(self) -> u32 {
-        match self {
-            Self::Quick => 2,
-            Self::Thorough => 1,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,10 +153,6 @@ pub struct Measurement {
     pub low_range: [f64; 2],
     pub stutters: u32,
     pub limit: Limit,
-    /// Index into [`SCENES`] of the scene with the lowest average.
-    pub worst_scene: usize,
-    /// `None` when the worker did not say.
-    pub culling_active: Option<bool>,
     /// Startup to a loaded world. Not part of any comparison; it bounds how far quick goes.
     pub load_ms: f64,
 }
@@ -168,10 +161,6 @@ impl Measurement {
     /// The relative spread of the repeats.
     fn spread(&self) -> f64 {
         (self.avg_range[1] - self.avg_range[0]) / self.avg_fps
-    }
-
-    pub fn worst_scene_name(&self) -> &'static str {
-        SCENES[self.worst_scene.min(SCENES.len() - 1)]
     }
 }
 
@@ -209,14 +198,6 @@ pub struct Recommendation {
     /// Beyond what any trial measured.
     pub estimated: bool,
     pub basis: Basis,
-}
-
-/// How a trial at the probe render distance compares with the one chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Comparison {
-    Chosen,
-    NoDifference,
-    Slower,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -462,37 +443,22 @@ impl Session {
             return None;
         }
         for api in &self.apis {
-            let probe = self.base.with(api, &self.base.gpu_culling, PROBE_RD);
+            let probe = self.base.with(api, PROBE_RD);
             if !self.tried(&probe) {
                 return Some(probe);
-            }
-        }
-        let chosen = self.chosen()?;
-        // `auto` resolves to one of the two: measure the other, never the same thing again.
-        let other = chosen
-            .1
-            .culling_active
-            .filter(|_| self.mode == Mode::Thorough)
-            .map(|active| {
-                let culling = if active { "off" } else { "on" };
-                self.base.with(&chosen.0.graphics_api, culling, PROBE_RD)
-            });
-        if let Some(other) = other {
-            if !self.tried(&other) {
-                return Some(other);
             }
         }
         let chosen = self.chosen()?.0.clone();
         let points = self.points(&chosen);
         if points.len() < 2 {
             let second = self.second_distance(points.first()?.1);
-            let profile = chosen.with(&chosen.graphics_api, &chosen.gpu_culling, second);
+            let profile = chosen.with(&chosen.graphics_api, second);
             return (!self.tried(&profile)).then_some(profile);
         }
         [Target::Quality, Target::Balanced]
             .into_iter()
             .find_map(|target| self.search(&chosen, target).check)
-            .map(|rd| chosen.with(&chosen.graphics_api, &chosen.gpu_culling, rd))
+            .map(|rd| chosen.with(&chosen.graphics_api, rd))
             .filter(|profile| !self.tried(profile))
     }
 
@@ -506,8 +472,8 @@ impl Session {
         }
     }
 
-    /// The API and culling setting measured fastest at the probe distance. A later trial only
-    /// replaces an earlier one (the current settings come first) when it is measurably faster.
+    /// The API measured fastest at the probe distance. A later trial only replaces an earlier
+    /// one (the current API comes first) when it is measurably faster.
     fn chosen(&self) -> Option<(&Profile, &Measurement)> {
         self.trials
             .iter()
@@ -516,12 +482,12 @@ impl Session {
             .reduce(|best, next| if faster(next.1, best.1) { next } else { best })
     }
 
-    /// Measured (render distance, measurement) for one API and culling setting, by distance.
+    /// Measured (render distance, measurement) for one API, by distance.
     fn points(&self, profile: &Profile) -> Vec<(u32, &Measurement)> {
         let mut points: Vec<_> = self
             .trials
             .iter()
-            .filter(|t| t.profile.same_settings(profile))
+            .filter(|t| t.profile.graphics_api == profile.graphics_api)
             .filter_map(|t| measured(t).map(|m| (t.profile.render_distance, m)))
             .collect();
         points.sort_by_key(|p| p.0);
@@ -558,7 +524,8 @@ impl Session {
             .filter(|p| passes(p.1) && hi.is_none_or(|h| p.0 < h))
             .map(|p| p.0)
             .max();
-        let (cap, tolerance) = (self.measure_cap(), self.mode.tolerance());
+        let cap = self.measure_cap();
+        let predicted = predicted.flatten().map(snap);
         let done = |rd: Option<u32>, estimated| Search {
             rd,
             estimated,
@@ -568,40 +535,44 @@ impl Session {
             (None, None) => done(None, false),
             (None, Some(MIN_RD)) => done(None, false),
             (None, Some(h)) => {
-                let rd = predicted.flatten().unwrap_or(MIN_RD).clamp(MIN_RD, h - 1);
+                let rd = predicted.unwrap_or(MIN_RD).clamp(MIN_RD, h - 1);
                 Search {
                     rd: Some(rd),
                     estimated: true,
                     check: Some(rd),
                 }
             }
-            (Some(l), Some(h)) if h - l <= tolerance => done(Some(l), false),
-            (Some(l), Some(h)) => Search {
-                rd: Some(l),
-                estimated: false,
-                check: Some(
-                    predicted
-                        .flatten()
-                        .unwrap_or((l + h) / 2)
-                        .clamp(l + 1, h - 1),
-                ),
-            },
+            (Some(l), Some(h)) if h - l <= STEP => done(Some(l), false),
+            (Some(l), Some(h)) => {
+                // Between two measured distances: the fit's guess, kept a step from both ends
+                // where there is room and else halfway.
+                let guess = if h - l > 2 * STEP {
+                    predicted.unwrap_or((l + h) / 2).clamp(l + STEP, h - STEP)
+                } else {
+                    snap((l + h) / 2)
+                };
+                Search {
+                    rd: Some(l),
+                    estimated: false,
+                    check: Some(guess.clamp(l + 1, h - 1)),
+                }
+            }
             (Some(l), None) => {
-                let p = predicted.flatten().unwrap_or(l).clamp(l, MAX_RD);
+                let p = predicted.unwrap_or(l).clamp(l, MAX_RD);
                 if l >= cap || (self.mode == Mode::Quick && l >= p) {
                     done(Some(p), p > l)
                 } else {
                     Search {
                         rd: Some(p),
                         estimated: p > l,
-                        check: Some(p.max(l + 1).min(cap)),
+                        check: Some(p.max(l + STEP).min(cap)),
                     }
                 }
             }
         }
     }
 
-    /// Up to three presets from the chosen API and culling setting; empty until a measured
+    /// Up to three presets from the chosen API; empty until a measured
     /// comparison exists. When no render distance holds 60 FPS, just the fastest option.
     pub fn recommendations(&self) -> Vec<Recommendation> {
         if !self.is_complete() {
@@ -610,7 +581,7 @@ impl Session {
         let Some((chosen, _)) = self.chosen() else {
             return Vec::new();
         };
-        let at = |rd: u32| chosen.with(&chosen.graphics_api, &chosen.gpu_culling, rd);
+        let at = |rd: u32| chosen.with(&chosen.graphics_api, rd);
         let quality = self.search(chosen, Target::Quality);
         let Some(quality_rd) = quality.rd else {
             return if self.points(chosen).len() < 2 {
@@ -655,20 +626,6 @@ impl Session {
                 basis: Basis::Holds60,
             },
         ]
-    }
-
-    /// For a trial at the probe distance, how it compares with the API and culling chosen.
-    pub fn comparison(&self, index: usize) -> Option<Comparison> {
-        let trial = self.trials.get(index)?;
-        let this = measured(trial).filter(|_| trial.profile.render_distance == PROBE_RD)?;
-        let (profile, best) = self.chosen()?;
-        Some(if profile == &trial.profile {
-            Comparison::Chosen
-        } else if faster(best, this) {
-            Comparison::Slower
-        } else {
-            Comparison::NoDifference
-        })
     }
 }
 
@@ -781,13 +738,6 @@ impl Measurement {
                 values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
             ]
         };
-        let worst_scene = (0..SCENES.len())
-            .min_by(|&a, &b| {
-                let mean =
-                    |s: usize| harmonic(samples[s][..repeats].iter().flatten().map(|f| f.avg_fps));
-                mean(a).total_cmp(&mean(b))
-            })
-            .unwrap_or(0);
         let all = || (0..repeats).flat_map(blocks);
         let stutter_bucket = HISTOGRAM_EDGES_MS.partition_point(|&edge| edge < STUTTER_MS);
         let stutters = all()
@@ -819,11 +769,6 @@ impl Measurement {
             low_range: range(&lows),
             stutters,
             limit,
-            worst_scene,
-            culling_active: report
-                .metrics
-                .get(CULLING_METRIC)
-                .map(|metric| metric.mean > 0.5),
             load_ms: load.mean,
         })
     }
@@ -840,7 +785,6 @@ mod tests {
     fn session(mode: Mode, world_rd: u32) -> Session {
         let base = Profile {
             graphics_api: "auto".into(),
-            gpu_culling: "auto".into(),
             render_distance: 12,
         };
         Session::new(
@@ -883,7 +827,6 @@ mod tests {
             local: Vec::new(),
         };
         report.metric(LOAD_METRIC, &[500.0]);
-        report.metric(CULLING_METRIC, &[1.0]);
         for scene in SCENES {
             for repeat in 0..mode.repeats() {
                 report
@@ -949,7 +892,6 @@ mod tests {
         assert_eq!(session.measure_cap(), 64);
         let profile = Profile {
             graphics_api: "vulkan".into(),
-            gpu_culling: "auto".into(),
             render_distance: QUICK_RD,
         };
         let mut slow = report(Mode::Quick, "vulkan", QUICK_RD, 5.0, 60);
@@ -998,29 +940,25 @@ mod tests {
         session.finish_report(&report(Mode::Quick, "vulkan", 16, 10.0, 60));
         session.begin_trial().unwrap();
         session.finish_report(&report(Mode::Quick, "gl", 16, 9.8, 60));
-        assert_eq!(session.comparison(0), Some(Comparison::Chosen));
-        assert_eq!(session.comparison(1), Some(Comparison::NoDifference));
+        assert_eq!(session.chosen().unwrap().0.graphics_api, "vulkan");
 
         let mut session = self::session(Mode::Quick, 32);
         session.begin_trial().unwrap();
         session.finish_report(&report(Mode::Quick, "vulkan", 16, 10.0, 60));
         session.begin_trial().unwrap();
         session.finish_report(&report(Mode::Quick, "gl", 16, 8.0, 60));
-        assert_eq!(session.comparison(0), Some(Comparison::Slower));
-        assert_eq!(session.comparison(1), Some(Comparison::Chosen));
+        assert_eq!(session.chosen().unwrap().0.graphics_api, "opengl");
     }
 
     #[test]
-    fn thorough_tries_only_the_culling_setting_that_auto_did_not_pick() {
-        let mut session = session(Mode::Thorough, 64);
-        for backend in ["vulkan", "gl"] {
-            session.begin_trial().unwrap();
-            session.finish_report(&report(Mode::Thorough, backend, 16, 10.0, 60));
-        }
-        // Auto culling was active in the reports, so the alternative is off, not on.
-        let next = session.begin_trial().unwrap();
-        assert_eq!(next.profile.gpu_culling, "off");
-        assert_eq!(next.profile.render_distance, PROBE_RD);
+    fn every_distance_it_measures_is_a_multiple_of_4() {
+        let session = run(Mode::Thorough, 64, 144, (3.0, 0.005), 1.5);
+        let distances: Vec<_> = session
+            .trials()
+            .iter()
+            .map(|t| t.profile.render_distance)
+            .collect();
+        assert!(distances.iter().all(|rd| rd % 4 == 0), "{distances:?}");
     }
 
     #[test]
