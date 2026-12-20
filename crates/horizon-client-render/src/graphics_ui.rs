@@ -21,7 +21,8 @@ use crate::{
 
 mod benchmark;
 pub use benchmark::{
-    BenchmarkAction, BenchmarkChange, BenchmarkOutcome, BenchmarkResult, BenchmarkRow,
+    BenchmarkAction, BenchmarkChange, BenchmarkComparison, BenchmarkLimit, BenchmarkOutcome,
+    BenchmarkPreset, BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkRow,
     BenchmarkView,
 };
 

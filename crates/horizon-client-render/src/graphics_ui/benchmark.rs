@@ -1,15 +1,43 @@
 use super::{Group, Item, Page, Row, Sheet, Value, lang};
+use crate::options_ui::wrap;
 use std::sync::Arc;
 
 pub(super) const NAME: &str = "Graphics Benchmark";
-pub(super) const ABOUT: &str =
-    "Find which graphics settings run best on this computer. Results stay on this computer.";
+pub(super) const ABOUT: &str = "Find the render distance, graphics API and GPU culling that suit this computer. Results stay on this computer.";
+
+/// Longest line of a note under a row, in characters.
+const NOTE_WIDTH: usize = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchmarkPreset {
+    Performance,
+    Balanced,
+    Quality,
+}
+
+impl BenchmarkPreset {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::Balanced => "Balanced",
+            Self::Quality => "Quality",
+        }
+    }
+
+    fn agent_id(self) -> &'static str {
+        match self {
+            Self::Performance => "graphics-benchmark-apply-performance",
+            Self::Balanced => "graphics-benchmark-apply-balanced",
+            Self::Quality => "graphics-benchmark-apply-quality",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchmarkAction {
     Quick,
     Thorough,
-    Apply,
+    Apply(BenchmarkPreset),
     Undo,
 }
 
@@ -18,25 +46,70 @@ pub enum BenchmarkRow {
     Action(BenchmarkAction),
     Result(usize),
     Status,
-    Change(usize),
+    /// A line under a preset or a trial.
+    Note(usize),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct BenchmarkView {
     pub status: &'static str,
+    /// Percent done while the one-time benchmark world is generating.
+    pub progress: Option<u32>,
     pub can_start: bool,
-    pub can_apply: bool,
     pub can_undo: bool,
+    pub presets: Vec<BenchmarkPresetView>,
     pub results: Vec<BenchmarkResult>,
+}
+
+/// Why a preset has the render distance it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchmarkReason {
+    /// The 1% low holds 60 FPS.
+    Holds60,
+    /// The 1% low holds 60 FPS and the average holds the display's refresh rate.
+    HoldsRefresh { hz: u32 },
+    /// The display's refresh rate can't be held on average.
+    RefreshUnreachable { hz: u32 },
+    /// Even the lowest render distance can't hold 60 FPS.
+    FastestBelow60,
+}
+
+#[derive(Clone, Debug)]
+pub struct BenchmarkPresetView {
+    pub preset: BenchmarkPreset,
+    pub render_distance: u32,
+    /// The graphics API's name, as the settings show it.
+    pub api: String,
+    /// `auto`, `on` or `off`.
+    pub gpu_culling: &'static str,
+    pub reason: BenchmarkReason,
+    /// Beyond the distances the benchmark measured.
+    pub estimated: bool,
+    /// What applying changes, from the settings now; empty when they already match.
     pub changes: Vec<BenchmarkChange>,
 }
 
 #[derive(Clone, Debug)]
 pub struct BenchmarkResult {
-    pub group: &'static str,
-    pub candidate: String,
-    pub profile: String,
+    pub api: String,
+    pub render_distance: u32,
+    pub gpu_culling: &'static str,
     pub outcome: BenchmarkOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchmarkLimit {
+    Cpu,
+    Gpu,
+    Even,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchmarkComparison {
+    Chosen,
+    NoDifference,
+    Slower,
 }
 
 #[derive(Clone, Debug)]
@@ -45,9 +118,14 @@ pub enum BenchmarkOutcome {
     Failed(&'static str),
     Measured {
         average: f64,
+        average_range: [f64; 2],
         low: f64,
-        load_ms: f64,
-        score: f64,
+        low_range: [f64; 2],
+        stutters: u32,
+        limit: BenchmarkLimit,
+        /// A language key naming the slowest scene.
+        worst_scene: &'static str,
+        comparison: Option<BenchmarkComparison>,
     },
 }
 
@@ -58,114 +136,325 @@ pub struct BenchmarkChange {
     pub after: String,
 }
 
+fn reason(preset: &BenchmarkPresetView) -> String {
+    let distance = preset.render_distance.to_string();
+    let text = match (preset.reason, preset.preset) {
+        (BenchmarkReason::FastestBelow60, _) => lang::tr(
+            "This computer can't hold 60 FPS even at render distance %s. This is the fastest option.",
+            &[&distance],
+        ),
+        (BenchmarkReason::HoldsRefresh { hz }, _) => lang::tr(
+            "Holds 60 FPS and your display's %s Hz at render distance %s.",
+            &[&hz.to_string(), &distance],
+        ),
+        (BenchmarkReason::RefreshUnreachable { hz }, _) => lang::tr(
+            "Your display's %s Hz can't be held on average, so this matches Performance.",
+            &[&hz.to_string()],
+        ),
+        (BenchmarkReason::Holds60, BenchmarkPreset::Quality) => lang::tr(
+            "The farthest view that holds 60 FPS: render distance %s.",
+            &[&distance],
+        ),
+        (BenchmarkReason::Holds60, _) => lang::tr(
+            "The highest frame rate while still holding 60 FPS at render distance %s.",
+            &[&distance],
+        ),
+    };
+    if preset.estimated {
+        lang::tr("%s (estimated)", &[&text])
+    } else {
+        text
+    }
+}
+
+fn culling(mode: &str) -> String {
+    lang::get(match mode {
+        "on" => "GPU culling on",
+        "off" => "GPU culling off",
+        _ => "GPU culling auto",
+    })
+}
+
+/// "Vulkan · 16 chunks", with the culling setting when the trial chose one.
+fn trial_name(result: &BenchmarkResult) -> String {
+    let name = lang::tr(
+        "%s · %s chunks",
+        &[&result.api, &result.render_distance.to_string()],
+    );
+    if result.gpu_culling == "auto" {
+        name
+    } else {
+        lang::tr("%s · %s", &[&name, &culling(result.gpu_culling)])
+    }
+}
+
+fn range(fps: f64, range: [f64; 2]) -> String {
+    if (range[1] - range[0]).abs() < 0.5 {
+        format!("{fps:.0}")
+    } else {
+        format!("{fps:.0} ({:.0}–{:.0})", range[0], range[1])
+    }
+}
+
 pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
     use BenchmarkAction::*;
-    let action = |which, name, help, id, live| {
+    let action = |which, name: String, help: String, id, live| {
         let mut row = Row::new(
             Item::Benchmark(BenchmarkRow::Action(which)),
-            lang::get(name),
+            name,
             Value::Press,
         )
-        .about(lang::get(help))
+        .about(help)
         .live(live);
         row.agent_id = Some(id);
         row
     };
-    let prefixed = |id, name: &str, value| Row::new(Item::Benchmark(id), lang::get(name), value);
-    let mut controls = vec![
-        prefixed(
-            BenchmarkRow::Status,
-            "Benchmark status",
-            Value::Read(lang::get(view.status)),
+    let status = match view.progress {
+        Some(percent) => lang::tr(
+            "%s (%s%%)",
+            &[&lang::get(view.status), &percent.to_string()],
+        ),
+        None => lang::get(view.status),
+    };
+    let controls = vec![
+        Row::new(
+            Item::Benchmark(BenchmarkRow::Status),
+            lang::get("Benchmark status"),
+            Value::Read(status),
         ),
         action(
             Quick,
-            "Find my best settings",
-            "Run each fixed scene once per candidate. This can take several minutes.",
+            lang::get("Find my best settings"),
+            lang::get(
+                "Measures a few render distances and each graphics API, and finishes in about a minute once the benchmark world exists.",
+            ),
             "graphics-benchmark-quick",
             view.can_start,
         ),
         action(
             Thorough,
-            "Run thorough benchmark",
-            "Measure each fixed scene twice per candidate. This takes longer.",
+            lang::get("Run thorough benchmark"),
+            lang::get(
+                "Measures more render distances up to 64, repeats each measurement and also compares GPU culling. This takes a few minutes.",
+            ),
             "graphics-benchmark-thorough",
             view.can_start,
         ),
         action(
-            Apply,
-            "Apply recommended settings",
-            "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.",
-            "graphics-benchmark-apply",
-            view.can_apply,
-        ),
-        action(
             Undo,
-            "Undo benchmark settings",
-            "Restore the settings from before the last recommendation was applied.",
+            lang::get("Undo benchmark settings"),
+            lang::get("Restore the settings from before the last preset was applied."),
             "graphics-benchmark-undo",
             view.can_undo,
         ),
     ];
-    if !view.changes.is_empty() {
-        controls.extend(view.changes.iter().enumerate().map(|(i, change)| {
-            prefixed(
-                BenchmarkRow::Change(i),
-                change.setting,
-                Value::Read(lang::tr("%s → %s", &[&change.before, &change.after])),
+    let mut groups = Vec::new();
+    let mut presets = Vec::new();
+    for (i, preset) in view.presets.iter().enumerate() {
+        let changes = if preset.changes.is_empty() {
+            lang::get("These are already your settings.")
+        } else {
+            let list: Vec<String> = preset
+                .changes
+                .iter()
+                .map(|c| lang::tr("%s: %s → %s", &[&lang::get(c.setting), &c.before, &c.after]))
+                .collect();
+            lang::tr(
+                "Changes only %s. A different graphics API takes effect the next time you start Horizon.",
+                &[&list.join(", ")],
             )
-        }));
+        };
+        let name = lang::tr(
+            "%s: %s chunks",
+            &[
+                &lang::get(preset.preset.name()),
+                &preset.render_distance.to_string(),
+            ],
+        );
+        presets.push(action(
+            Apply(preset.preset),
+            name,
+            changes,
+            preset.preset.agent_id(),
+            view.can_start && !preset.changes.is_empty(),
+        ));
+        for line in wrap(&reason(preset), NOTE_WIDTH) {
+            presets.push(
+                Row::new(Item::Benchmark(BenchmarkRow::Note(i)), line, Value::Note).live(false),
+            );
+        }
     }
-    let results = view
-        .results
-        .iter()
-        .enumerate()
-        .map(|(i, result)| {
-            let value = match result.outcome {
-                BenchmarkOutcome::Pending => lang::get("Measuring…"),
-                BenchmarkOutcome::Failed(reason) => lang::get(reason),
-                BenchmarkOutcome::Measured {
-                    average,
-                    low,
-                    load_ms,
-                    score,
-                } => lang::tr(
-                    "%s FPS · %s low · %s ms · %s score",
-                    &[
-                        &format!("{average:.1}"),
-                        &format!("{low:.1}"),
-                        &format!("{load_ms:.0}"),
-                        &format!("{score:.3}"),
-                    ],
-                ),
-            };
+    let mut results = Vec::new();
+    for (i, result) in view.results.iter().enumerate() {
+        let (value, detail) = match &result.outcome {
+            BenchmarkOutcome::Pending => (lang::get("Measuring…"), String::new()),
+            BenchmarkOutcome::Failed(reason) => (lang::get(reason), String::new()),
+            BenchmarkOutcome::Measured {
+                average,
+                average_range,
+                low,
+                low_range,
+                stutters,
+                limit,
+                worst_scene,
+                comparison,
+            } => {
+                let limit = match limit {
+                    BenchmarkLimit::Cpu => lang::get("Limited by the CPU"),
+                    BenchmarkLimit::Gpu => lang::get("Limited by the GPU"),
+                    BenchmarkLimit::Even => lang::get("CPU and GPU evenly loaded"),
+                    BenchmarkLimit::Unknown => String::new(),
+                };
+                let mut parts = vec![
+                    lang::tr(
+                        "Average %s FPS, 1%% low %s FPS",
+                        &[&range(*average, *average_range), &range(*low, *low_range)],
+                    ),
+                    lang::tr("%s stutters", &[&stutters.to_string()]),
+                    limit,
+                    lang::tr("Slowest scene: %s", &[&lang::get(worst_scene)]),
+                ];
+                parts.push(match comparison {
+                    Some(BenchmarkComparison::Chosen) => {
+                        lang::get("Fastest of the compared settings")
+                    }
+                    Some(BenchmarkComparison::NoDifference) => {
+                        lang::get("No measurable difference from the fastest")
+                    }
+                    Some(BenchmarkComparison::Slower) => lang::get("Slower than the fastest"),
+                    None => String::new(),
+                });
+                parts.retain(|part| !part.is_empty());
+                (
+                    lang::tr(
+                        "%s FPS · %s low",
+                        &[&format!("{average:.0}"), &format!("{low:.0}")],
+                    ),
+                    parts.join(". "),
+                )
+            }
+        };
+        results.push(
             Row::new(
                 Item::Benchmark(BenchmarkRow::Result(i)),
-                lang::tr("%s: %s", &[&lang::get(result.group), &result.candidate]),
+                trial_name(result),
                 Value::Read(value),
             )
-            .about(lang::tr(
-                "Settings: %s. Results: average FPS, 1%% low FPS, loading time, and relative score.",
-                &[&result.profile],
-            ))
-        })
-        .collect();
+            .about(detail.clone()),
+        );
+        for line in wrap(&detail, NOTE_WIDTH) {
+            results.push(
+                Row::new(Item::Benchmark(BenchmarkRow::Note(i)), line, Value::Note).live(false),
+            );
+        }
+    }
+    groups.push(Group {
+        name: "Benchmark controls",
+        rows: controls,
+    });
+    if !presets.is_empty() {
+        groups.push(Group {
+            name: "Recommended settings",
+            rows: presets,
+        });
+    }
+    if !results.is_empty() {
+        groups.push(Group {
+            name: "Trial details",
+            rows: results,
+        });
+    }
     Sheet {
         id: Page::Benchmark,
         name: lang::get(NAME),
         about: lang::get(ABOUT),
         warning: None,
-        groups: vec![
-            Group {
-                name: "Benchmark controls",
-                rows: controls,
-            },
-            Group {
-                name: "Trial comparison",
-                rows: results,
-            },
-        ],
+        groups,
         listed: true,
         heading: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preset(preset: BenchmarkPreset, changes: usize) -> BenchmarkPresetView {
+        BenchmarkPresetView {
+            preset,
+            render_distance: 40,
+            api: "Vulkan".into(),
+            gpu_culling: "auto",
+            reason: BenchmarkReason::Holds60,
+            estimated: false,
+            changes: (0..changes)
+                .map(|_| BenchmarkChange {
+                    setting: "Render Distance",
+                    before: "12".into(),
+                    after: "40".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn each_preset_is_an_apply_row_that_is_live_only_when_it_changes_something() {
+        let view = Arc::new(BenchmarkView {
+            can_start: true,
+            presets: vec![
+                preset(BenchmarkPreset::Quality, 1),
+                preset(BenchmarkPreset::Balanced, 0),
+            ],
+            ..BenchmarkView::default()
+        });
+        let sheet = sheet(&view);
+        let live = |p| {
+            sheet
+                .groups
+                .iter()
+                .flat_map(|g| &g.rows)
+                .find(|r| r.id == Item::Benchmark(BenchmarkRow::Action(BenchmarkAction::Apply(p))))
+                .map(|r| r.live)
+        };
+        assert_eq!(live(BenchmarkPreset::Quality), Some(true));
+        assert_eq!(live(BenchmarkPreset::Balanced), Some(false));
+        assert_eq!(live(BenchmarkPreset::Performance), None);
+    }
+
+    #[test]
+    fn a_long_trial_is_a_short_row_with_its_details_in_notes() {
+        let view = Arc::new(BenchmarkView {
+            results: vec![BenchmarkResult {
+                api: "DirectX 12".into(),
+                render_distance: 16,
+                gpu_culling: "off",
+                outcome: BenchmarkOutcome::Measured {
+                    average: 92.0,
+                    average_range: [88.0, 95.0],
+                    low: 61.0,
+                    low_range: [58.0, 63.0],
+                    stutters: 3,
+                    limit: BenchmarkLimit::Gpu,
+                    worst_scene: "Particles and weather",
+                    comparison: Some(BenchmarkComparison::NoDifference),
+                },
+            }],
+            ..BenchmarkView::default()
+        });
+        let sheet = sheet(&view);
+        let rows: Vec<_> = sheet.groups.last().unwrap().rows.iter().collect();
+        assert!(rows[0].name.chars().count() <= 40, "{}", rows[0].name);
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|r| r.name.chars().count() <= NOTE_WIDTH)
+        );
+        let notes: String = rows[1..]
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(notes.contains("No measurable difference"), "{notes}");
+        assert!(notes.contains("88–95"), "{notes}");
     }
 }
