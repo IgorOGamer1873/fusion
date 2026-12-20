@@ -1182,6 +1182,7 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn a_spectators_shift_click_on_a_backed_menu_moves_nothing() {
         with_game(|game| {
             let window = backpack_menu(game);
