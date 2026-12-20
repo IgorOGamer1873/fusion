@@ -126,6 +126,8 @@ pub enum Failure {
     TimedOut,
     Unavailable,
     Interrupted,
+    /// The GPU has no adapter for the API, so the game started another one instead.
+    Unsupported,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -366,7 +368,10 @@ impl Session {
             if matches!(
                 trial.outcome,
                 Some(Outcome::Failed(
-                    Failure::Crashed | Failure::TimedOut | Failure::Interrupted
+                    Failure::Crashed
+                        | Failure::TimedOut
+                        | Failure::Interrupted
+                        | Failure::Unsupported
                 ))
             ) && !self.excluded.contains(&trial.profile)
             {
@@ -394,6 +399,15 @@ impl Session {
         let Some(trial) = self.pending() else {
             return false;
         };
+        let fell_back = report
+            .hardware
+            .gpu
+            .as_ref()
+            .zip(backend(&trial.profile.graphics_api))
+            .is_some_and(|(gpu, wanted)| gpu.backend != wanted);
+        if fell_back {
+            return self.finish(Outcome::Failed(Failure::Unsupported));
+        }
         let measured = Measurement::from_report(report, self.mode, &trial.profile, &self.identity);
         if measured.is_some() && self.refresh_hz.is_none() {
             self.refresh_hz = report
@@ -1037,11 +1051,11 @@ mod tests {
     fn rejects_fallback_backends_wrong_distances_and_noncomparable_repeats() {
         let mut session = session(Mode::Thorough, 64);
         session.begin_trial().unwrap();
-        // Vulkan was requested; the report came from OpenGL.
+        // Vulkan was requested; the game fell back to OpenGL, which the GPU runs instead.
         session.finish_report(&report(Mode::Thorough, "gl", 16, 10.0, 60));
         assert_eq!(
             session.trials()[0].outcome,
-            Some(Outcome::Failed(Failure::Unavailable))
+            Some(Outcome::Failed(Failure::Unsupported))
         );
 
         session.begin_trial().unwrap();

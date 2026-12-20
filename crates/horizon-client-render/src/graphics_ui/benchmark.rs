@@ -6,7 +6,7 @@ pub(super) const NAME: &str = "Graphics Benchmark";
 pub(super) const ABOUT: &str = "Find the render distance, graphics API and GPU culling that suit this computer. Results stay on this computer.";
 
 /// Longest line of a note under a row, in characters.
-const NOTE_WIDTH: usize = 60;
+const NOTE_WIDTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BenchmarkPreset {
@@ -136,32 +136,29 @@ pub struct BenchmarkChange {
     pub after: String,
 }
 
+/// One plain sentence on what a preset is for.
 fn reason(preset: &BenchmarkPresetView) -> String {
-    let distance = preset.render_distance.to_string();
     let text = match (preset.reason, preset.preset) {
-        (BenchmarkReason::FastestBelow60, _) => lang::tr(
-            "This computer can't hold 60 FPS even at render distance %s. This is the fastest option.",
-            &[&distance],
+        (BenchmarkReason::FastestBelow60, _) => lang::get(
+            "Even the shortest view can't reach 60 FPS here. This is the smoothest this PC can do.",
         ),
         (BenchmarkReason::HoldsRefresh { hz }, _) => lang::tr(
-            "Holds 60 FPS and your display's %s Hz at render distance %s.",
-            &[&hz.to_string(), &distance],
-        ),
-        (BenchmarkReason::RefreshUnreachable { hz }, _) => lang::tr(
-            "Your display's %s Hz can't be held on average, so this matches Performance.",
+            "Smooth on your %s Hz screen, and never below 60 FPS.",
             &[&hz.to_string()],
         ),
-        (BenchmarkReason::Holds60, BenchmarkPreset::Quality) => lang::tr(
-            "The farthest view that holds 60 FPS: render distance %s.",
-            &[&distance],
+        (BenchmarkReason::RefreshUnreachable { hz }, _) => lang::tr(
+            "Your %s Hz screen is too fast to match, so this is the smoothest setting.",
+            &[&hz.to_string()],
         ),
-        (BenchmarkReason::Holds60, _) => lang::tr(
-            "The highest frame rate while still holding 60 FPS at render distance %s.",
-            &[&distance],
-        ),
+        (BenchmarkReason::Holds60, BenchmarkPreset::Quality) => {
+            lang::get("Sees as far as possible while staying above 60 FPS.")
+        }
+        (BenchmarkReason::Holds60, _) => {
+            lang::get("Smoothest play: a short view, always above 60 FPS.")
+        }
     };
     if preset.estimated {
-        lang::tr("%s (estimated)", &[&text])
+        lang::tr("%s Estimated, not measured.", &[&text])
     } else {
         text
     }
@@ -178,7 +175,7 @@ fn culling(mode: &str) -> String {
 /// "Vulkan · 16 chunks", with the culling setting when the trial chose one.
 fn trial_name(result: &BenchmarkResult) -> String {
     let name = lang::tr(
-        "%s · %s chunks",
+        "%s · Render Distance %s",
         &[&result.api, &result.render_distance.to_string()],
     );
     if result.gpu_culling == "auto" {
@@ -265,7 +262,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
             )
         };
         let name = lang::tr(
-            "%s: %s chunks",
+            "%s: Render Distance %s",
             &[
                 &lang::get(preset.preset.name()),
                 &preset.render_distance.to_string(),
@@ -286,9 +283,9 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
     }
     let mut results = Vec::new();
     for (i, result) in view.results.iter().enumerate() {
-        let (value, detail) = match &result.outcome {
-            BenchmarkOutcome::Pending => (lang::get("Measuring…"), String::new()),
-            BenchmarkOutcome::Failed(reason) => (lang::get(reason), String::new()),
+        let (value, details): (String, Vec<String>) = match &result.outcome {
+            BenchmarkOutcome::Pending => (lang::get("Measuring…"), Vec::new()),
+            BenchmarkOutcome::Failed(reason) => (lang::get(reason), Vec::new()),
             BenchmarkOutcome::Measured {
                 average,
                 average_range,
@@ -300,38 +297,34 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
                 comparison,
             } => {
                 let limit = match limit {
-                    BenchmarkLimit::Cpu => lang::get("Limited by the CPU"),
-                    BenchmarkLimit::Gpu => lang::get("Limited by the GPU"),
-                    BenchmarkLimit::Even => lang::get("CPU and GPU evenly loaded"),
+                    BenchmarkLimit::Cpu => lang::get("Held back by the processor"),
+                    BenchmarkLimit::Gpu => lang::get("Held back by the graphics card"),
+                    BenchmarkLimit::Even => lang::get("Processor and graphics card evenly loaded"),
                     BenchmarkLimit::Unknown => String::new(),
                 };
                 let mut parts = vec![
                     lang::tr(
-                        "Average %s FPS, 1%% low %s FPS",
+                        "Average %s FPS, dips to %s FPS",
                         &[&range(*average, *average_range), &range(*low, *low_range)],
                     ),
-                    lang::tr("%s stutters", &[&stutters.to_string()]),
+                    if *stutters == 0 {
+                        lang::get("No stutters")
+                    } else {
+                        lang::tr("%s stutters", &[&stutters.to_string()])
+                    },
                     limit,
-                    lang::tr("Slowest scene: %s", &[&lang::get(worst_scene)]),
+                    lang::tr("Slowest in: %s", &[&lang::get(worst_scene)]),
                 ];
                 parts.push(match comparison {
-                    Some(BenchmarkComparison::Chosen) => {
-                        lang::get("Fastest of the compared settings")
-                    }
+                    Some(BenchmarkComparison::Chosen) => lang::get("Best of the APIs tried"),
                     Some(BenchmarkComparison::NoDifference) => {
-                        lang::get("No measurable difference from the fastest")
+                        lang::get("Same speed as the best (no measurable difference)")
                     }
-                    Some(BenchmarkComparison::Slower) => lang::get("Slower than the fastest"),
+                    Some(BenchmarkComparison::Slower) => lang::get("Slower than the best"),
                     None => String::new(),
                 });
                 parts.retain(|part| !part.is_empty());
-                (
-                    lang::tr(
-                        "%s FPS · %s low",
-                        &[&format!("{average:.0}"), &format!("{low:.0}")],
-                    ),
-                    parts.join(". "),
-                )
+                (lang::tr("%s FPS", &[&format!("{average:.0}")]), parts)
             }
         };
         results.push(
@@ -340,9 +333,9 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
                 trial_name(result),
                 Value::Read(value),
             )
-            .about(detail.clone()),
+            .about(details.join(". ")),
         );
-        for line in wrap(&detail, NOTE_WIDTH) {
+        for line in details.iter().flat_map(|line| wrap(line, NOTE_WIDTH)) {
             results.push(
                 Row::new(Item::Benchmark(BenchmarkRow::Note(i)), line, Value::Note).live(false),
             );
@@ -353,6 +346,15 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
         rows: controls,
     });
     if !presets.is_empty() {
+        presets.insert(
+            0,
+            Row::new(
+                Item::Benchmark(BenchmarkRow::Note(usize::MAX)),
+                lang::get("Pick one. A longer view shows more world but is harder on your PC."),
+                Value::Note,
+            )
+            .live(false),
+        );
         groups.push(Group {
             name: "Recommended settings",
             rows: presets,
@@ -360,7 +362,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
     }
     if !results.is_empty() {
         groups.push(Group {
-            name: "Trial details",
+            name: "How each test went",
             rows: results,
         });
     }
@@ -443,7 +445,7 @@ mod tests {
         });
         let sheet = sheet(&view);
         let rows: Vec<_> = sheet.groups.last().unwrap().rows.iter().collect();
-        assert!(rows[0].name.chars().count() <= 40, "{}", rows[0].name);
+        assert!(rows[0].name.chars().count() <= 52, "{}", rows[0].name);
         assert!(
             rows[1..]
                 .iter()
@@ -454,7 +456,7 @@ mod tests {
             .map(|r| r.name.as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(notes.contains("No measurable difference"), "{notes}");
+        assert!(notes.contains("no measurable difference"), "{notes}");
         assert!(notes.contains("88–95"), "{notes}");
     }
 }

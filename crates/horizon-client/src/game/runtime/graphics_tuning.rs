@@ -562,7 +562,8 @@ impl Tuning {
                         Failure::Crashed => "Crashed (skipped)",
                         Failure::TimedOut => "Timed out (skipped)",
                         Failure::Interrupted => "Interrupted (skipped)",
-                        Failure::Unavailable => "Unavailable or incomplete",
+                        Failure::Unavailable => "Didn't finish",
+                        Failure::Unsupported => "Not supported by this GPU",
                     }),
                     Some(Outcome::Measured(m)) => BenchmarkOutcome::Measured {
                         average: m.avg_fps,
