@@ -504,6 +504,14 @@ impl ConnReader {
     pub fn is_memory(&self) -> bool {
         self.memory
     }
+    /// How this reader frames packets on the wire.
+    pub fn framing(&self) -> Framing {
+        if self.memory {
+            Framing::Memory
+        } else {
+            Framing::Network(self.threshold)
+        }
+    }
 
     /// No bytes remain from a partial frame when the peer closes.
     pub fn at_frame_boundary(&self) -> bool {
@@ -752,7 +760,7 @@ impl ConnReader {
     }
 }
 /// Immutable post-login packet framing for a connection.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {
     /// Private local transport, without network packet limits.
     Memory,
@@ -989,6 +997,50 @@ impl ConnWriter {
             return Ok(());
         }
         self.send_contents(&self.contents(body)?)
+    }
+    /// Send a batch of packet bodies (optionally reusing already-compressed frame contents when
+    /// the framing matches) in a single coalesced write to the underlying stream.
+    pub fn send_batch_framed(
+        &mut self,
+        items: &[(&[u8], Option<&[u8]>)],
+        scratch: &mut Vec<u8>,
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        if items.len() == 1 && items[0].1.is_none() {
+            return self.send(items[0].0);
+        }
+        scratch.clear();
+        let plain = self.older_client.is_none() && self.adapter.is_none();
+        for &(body, kept_frame) in items {
+            if plain {
+                if let Some(frame) = kept_frame {
+                    self.frame_into(frame, scratch);
+                } else {
+                    let contents = self.contents(body)?;
+                    self.frame_into(&contents, scratch);
+                }
+            } else if self.older_client.is_some() {
+                for body in self.for_client(body)? {
+                    let contents = self.contents(&body)?;
+                    self.frame_into(&contents, scratch);
+                }
+            } else if let Some(a) = self.adapter.clone() {
+                if let Some(body) = a.serverbound(body)? {
+                    let contents = self.contents(&body)?;
+                    self.frame_into(&contents, scratch);
+                }
+                for body in a.take_outgoing() {
+                    let contents = self.contents(&body)?;
+                    self.frame_into(&contents, scratch);
+                }
+            }
+        }
+        if !scratch.is_empty() {
+            self.stream.write_all(scratch)?;
+        }
+        Ok(())
     }
     /// Send a frame whose contents [`Self::contents`] made for this transport.
     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
