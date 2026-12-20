@@ -2307,8 +2307,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_level_lists_its_players_when_it_first_reads_them() {
+        use horizon_client::motion::PlayerMotion;
         use std::cell::LazyCell;
         crate::game::native_entity_refs::tests::with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap());
             let expected = game.level_players();
             assert!(!expected.is_empty(), "the fixture has its own player");
             let level = game.natural_level();
