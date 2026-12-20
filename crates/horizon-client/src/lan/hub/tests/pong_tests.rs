@@ -100,3 +100,36 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
         assert_eq!(level > 0.0, !answers, "answers: {answers}");
     }
 }
+
+#[test]
+fn anticheat_ping_never_repeats_tick_id_and_copy_settings_never_rewinds() {
+    use horizon_anticheat::Config;
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.set_anticheat(Config {
+        log: String::new(),
+        ..Config::default()
+    });
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.record = Some(Default::default());
+    });
+    hub.ticks = 50;
+    hub.anticheat_ping();
+    assert_eq!(
+        hub.guests[0].record.as_ref().unwrap().last_pinged(),
+        Some(50)
+    );
+    // Calling anticheat_ping again without hub.ticks advancing must bump ticks monotonically.
+    hub.anticheat_ping();
+    assert_eq!(hub.ticks, 51);
+    assert_eq!(
+        hub.guests[0].record.as_ref().unwrap().last_pinged(),
+        Some(51)
+    );
+
+    // copy_region_settings from a slower server hub must never rewind ticks.
+    let (mut server_hub, _rx2) = hub_with_a_guest();
+    server_hub.ticks = 40;
+    hub.copy_region_settings(&server_hub);
+    assert_eq!(hub.ticks, 51);
+}

@@ -50,6 +50,19 @@ impl Hub {
             return;
         }
         // What the tick sent the players that changes their movement went out before this ping.
+        // Defense-in-depth: never stamp a ping with a tick <= any placed guest's last pinged tick
+        // (which would make Record::pong drop the reply and apply pushes early).
+        let max_pinged = self
+            .guests
+            .iter()
+            .filter(|g| g.placed)
+            .filter_map(|g| g.record.as_deref().and_then(|r| r.last_pinged()))
+            .max();
+        if let Some(prev) = max_pinged
+            && self.ticks <= prev
+        {
+            self.ticks = prev.saturating_add(1);
+        }
         let ticks = self.ticks;
         self.guests.update_all(|g| {
             let changes = g
