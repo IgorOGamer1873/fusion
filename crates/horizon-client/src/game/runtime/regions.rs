@@ -2194,6 +2194,26 @@ impl Game<'_> {
                     w.streaming.forced = mine;
                 }
             }
+            if !self.streaming.compact_forced.is_empty() || !w.streaming.compact_forced.is_empty() {
+                let mine: horizon_client::fast_hash::FxHashMap<
+                    (i32, i32),
+                    horizon_client::mod_chunk_tickets::CompactForced,
+                > = self
+                    .streaming
+                    .compact_forced
+                    .iter()
+                    .filter(|&(&c, _)| {
+                        set.shared
+                            .map
+                            .owner_of_chunk(c)
+                            .is_some_and(|o| o.id == slot.uid)
+                    })
+                    .map(|(&c, &cf)| (c, cf))
+                    .collect();
+                if w.streaming.compact_forced != mine {
+                    w.streaming.compact_forced = mine;
+                }
+            }
             if let (Some(shell), Some(host)) = (w.lan.as_mut(), self.lan.as_ref()) {
                 shell.hub.copy_region_settings(&host.hub);
             }
