@@ -139,8 +139,10 @@ fn awaiting_teleport_resend_waits_for_congested_backlog() {
     hub.set_anticheat(config);
     hub.guests.update(0, |g| {
         g.loaded = true;
+        g.load_timeout = 0;
         g.landing = false;
     });
+    assert!(hub.guests[0].client_loaded());
     hub.ticks = 100;
     hub.resend_teleport(0, Some([10.0, 64.0, 10.0]));
     let first_id = hub.guests[0].awaiting_teleport.unwrap().0;
@@ -546,5 +548,203 @@ fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
     assert!(
         bytes_severe < bytes_free * 2 / 5,
         "severe congestion must cut dense-mob bytes by >60% (free={bytes_free}, severe={bytes_severe})"
+    );
+}
+
+#[test]
+fn awaiting_teleport_causal_ping_barrier_survives_40s_stall_and_resends_after_barrier() {
+    use horizon_anticheat::Config;
+    use horizon_protocol::packets::play::{AcceptTeleportation, MovePlayerPos};
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.set_anticheat(Config {
+        log: String::new(),
+        ..Config::default()
+    });
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.load_timeout = 0;
+        g.landing = false;
+        g.placed = true;
+        g.record.get_or_insert_default();
+    });
+    assert!(hub.guests[0].client_loaded());
+    hub.ticks = 100;
+    hub.resend_teleport(0, Some([10.0, 64.0, 10.0]));
+    let first_id = hub.guests[0].awaiting_teleport.unwrap().0;
+    assert_eq!(hub.guests[0].teleport_barrier_ping, None);
+
+    // Tick-end ping stamps the causal FIFO barrier strictly after the teleport.
+    hub.anticheat_ping();
+    assert_eq!(hub.guests[0].teleport_barrier_ping, Some(100));
+
+    // Simulate a 40-second (800-tick) downlink stall with moves arriving every second:
+    // the teleport ID must NEVER rotate while the client has not answered ping 100.
+    for tick in 101..=900 {
+        hub.ticks = tick;
+        hub.anticheat_ping();
+        if tick % 20 == 0 {
+            hub.guests.update(0, |g| {
+                g.inbox
+                    .push_back(InboxItem::uncredited(S::MovePlayerPos(MovePlayerPos {
+                        x: 10.0,
+                        y: 64.0,
+                        z: 10.0,
+                        flags: 1,
+                    })));
+                g.inbox
+                    .push_back(InboxItem::uncredited(S::ClientTickEnd(Default::default())));
+            });
+            let _ = drain(&mut hub);
+            assert_eq!(
+                hub.guests[0].awaiting_teleport.map(|(id, _)| id),
+                Some(first_id),
+                "teleport ID rotated at tick {tick} before barrier ping 100 was answered"
+            );
+        }
+    }
+
+    // Once the client answers ping 100 WITHOUT having confirmed the teleport, vanilla's
+    // 20-tick resend kicks in and rotates the teleport ID.
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::Pong(Ping { id: 100 })));
+        g.inbox
+            .push_back(InboxItem::uncredited(S::MovePlayerPos(MovePlayerPos {
+                x: 10.0,
+                y: 64.0,
+                z: 10.0,
+                flags: 1,
+            })));
+        g.inbox
+            .push_back(InboxItem::uncredited(S::ClientTickEnd(Default::default())));
+    });
+    let _ = drain(&mut hub);
+    let second_id = hub.guests[0].awaiting_teleport.unwrap().0;
+    assert_ne!(
+        second_id, first_id,
+        "missing AcceptTeleportation after passing barrier ping must resend"
+    );
+    assert_eq!(hub.guests[0].teleport_barrier_ping, None);
+
+    // Accepting the resent id clears both awaiting_teleport and teleport_barrier_ping.
+    hub.anticheat_ping();
+    assert_eq!(hub.guests[0].teleport_barrier_ping, Some(900));
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::AcceptTeleportation(
+                AcceptTeleportation {
+                    id: second_id,
+                    x: 10.0,
+                    y: 64.0,
+                    z: 10.0,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+            )));
+    });
+    let _ = drain(&mut hub);
+    assert!(hub.guests[0].awaiting_teleport.is_none());
+    assert_eq!(hub.guests[0].teleport_barrier_ping, None);
+}
+
+#[test]
+fn awaiting_teleport_fallback_respects_long_backlog_and_high_rtt_without_10s_cap() {
+    use horizon_protocol::packets::play::MovePlayerPos;
+    use std::sync::atomic::Ordering;
+
+    // Anticheat disabled (no ping barrier): high KeepAlive RTT / queued bytes still prevent
+    // premature teleport ID rotation past 10 seconds.
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.load_timeout = 0;
+        g.landing = false;
+        g.latency.store(8_000, Ordering::Relaxed); // 8s RTT -> ~340 tick wait
+    });
+    assert!(hub.guests[0].client_loaded());
+    hub.ticks = 100;
+    hub.resend_teleport(0, Some([10.0, 64.0, 10.0]));
+    let first_id = hub.guests[0].awaiting_teleport.unwrap().0;
+
+    // 15 seconds (300 ticks) later: still under 2*RTT + 20 ticks, must NOT rotate.
+    hub.ticks = 400;
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::MovePlayerPos(MovePlayerPos {
+                x: 10.0,
+                y: 64.0,
+                z: 10.0,
+                flags: 1,
+            })));
+        g.inbox
+            .push_back(InboxItem::uncredited(S::ClientTickEnd(Default::default())));
+    });
+    let _ = drain(&mut hub);
+    assert_eq!(
+        hub.guests[0].awaiting_teleport.map(|(id, _)| id),
+        Some(first_id),
+        "fallback rotated before 2*RTT elapsed"
+    );
+
+    // Once RTT drops to normal, resend triggers after 20 ticks.
+    hub.guests[0].latency.store(50, Ordering::Relaxed);
+    hub.ticks = 401;
+    hub.guests.update(0, |g| {
+        g.inbox
+            .push_back(InboxItem::uncredited(S::MovePlayerPos(MovePlayerPos {
+                x: 10.0,
+                y: 64.0,
+                z: 10.0,
+                flags: 1,
+            })));
+        g.inbox
+            .push_back(InboxItem::uncredited(S::ClientTickEnd(Default::default())));
+    });
+    let _ = drain(&mut hub);
+    assert_ne!(
+        hub.guests[0].awaiting_teleport.map(|(id, _)| id),
+        Some(first_id),
+        "uncongested fallback must resend after 20 ticks"
+    );
+}
+
+#[test]
+fn overdue_unanswered_pings_flag_without_sending_teleport_setback() {
+    use crate::lan::prediction::record::UNANSWERED;
+    use horizon_anticheat::{Check, CheckMode, Config};
+
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = Config {
+        log: String::new(),
+        ..Config::default()
+    };
+    config.prediction.mode = CheckMode::FlagAndTemporaryRestriction;
+    config.prediction.restrict = 1.0;
+    config.prediction.min_samples = 1;
+    hub.set_anticheat(config);
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.load_timeout = 0;
+        g.landing = false;
+        g.placed = true;
+        g.record.get_or_insert_default();
+    });
+    assert!(hub.guests[0].client_loaded());
+
+    let mut events = Vec::new();
+    for _ in 0..UNANSWERED + 40 {
+        hub.anticheat_tick_end(0, &mut events);
+        hub.ticks += 1;
+        hub.anticheat_ping();
+    }
+
+    let config = &hub.anticheat.as_deref().unwrap().config;
+    let level = hub.guests[0]
+        .anticheat
+        .vl(config, Check::Prediction, hub.ticks);
+    assert!(level > 0.0, "overdue pings must still flag prediction VL");
+    assert!(
+        hub.guests[0].awaiting_teleport.is_none(),
+        "overdue unanswered pings must not issue a teleport setback into a stalled link"
     );
 }

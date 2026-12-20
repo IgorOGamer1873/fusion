@@ -31,6 +31,14 @@ const MSPT_WINDOW: usize = 20;
 /// Bounded capacity for the async flag-log channel.
 const LOG_CHANNEL_CAP: usize = 4096;
 
+/// Whether a flag may issue a teleport setback to the player.
+enum Setback {
+    /// Normal flag: send the player back to `back` (or their current position when `None`).
+    Allow(Option<([f64; 3], Option<super::prediction::MoveBoundary>)>),
+    /// Never issue a teleport setback (e.g. overdue unanswered pings into a stalled downlink).
+    Skip,
+}
+
 pub struct Anticheat {
     pub config: Config,
     /// The thread writing `log`, started at the first flag: the tick only hands it the lines.
@@ -435,7 +443,20 @@ impl Hub {
             });
             if runs_pred && let Some(pings) = overdue {
                 let detail = format!("left the server's last {pings} pings unanswered");
-                self.flag(i, Check::Prediction, 5.0, &detail, events);
+                // Never issue a teleport setback into an already-stalled downlink:
+                // Record::tick_end already bounds unseen history at UNANSWERED ticks,
+                // so logging/alerting without a setback avoids trapping lagging players
+                // in `awaiting_teleport`.
+                self.flag_with_obs(
+                    i,
+                    Check::Prediction,
+                    5.0,
+                    &detail,
+                    pings as f64,
+                    super::prediction::record::UNANSWERED as f64,
+                    events,
+                    Setback::Skip,
+                );
             }
         }
         let Some(ac) = self.anticheat.as_deref() else {
@@ -468,7 +489,7 @@ impl Hub {
                 ahead,
                 eff_tol,
                 events,
-                None,
+                Setback::Allow(None),
             );
         }
     }
@@ -526,7 +547,7 @@ impl Hub {
                         foul.observed,
                         foul.allowed,
                         events,
-                        None,
+                        Setback::Allow(None),
                     ) {
                         return true;
                     }
@@ -584,7 +605,16 @@ impl Hub {
                 1.0,
             ),
         };
-        self.flag_with_obs(i, Check::Combat, 1.0, &detail, obs, exp, events, None)
+        self.flag_with_obs(
+            i,
+            Check::Combat,
+            1.0,
+            &detail,
+            obs,
+            exp,
+            events,
+            Setback::Allow(None),
+        )
     }
 
     /// `ground`, for a move from guest `i` that says it ends on the ground at `to`.
@@ -756,7 +786,7 @@ impl Hub {
             f64::from(weight),
             0.0,
             events,
-            None,
+            Setback::Allow(None),
         )
     }
 
@@ -803,7 +833,7 @@ impl Hub {
                     .as_deref()
                     .map_or(0.25, |ac| ac.config.blatant.speed),
                 &mut events,
-                Some((over.gross_from.unwrap_or(agreed), blatant_boundary)),
+                Setback::Allow(Some((over.gross_from.unwrap_or(agreed), blatant_boundary))),
             );
             self.blatant_shadow(i, over.gross, over.gross_weight);
         }
@@ -828,7 +858,7 @@ impl Hub {
                 over.worst,
                 exp,
                 &mut events,
-                Some((agreed, None)),
+                Setback::Allow(Some((agreed, None))),
             );
         }
         events
@@ -874,8 +904,12 @@ impl Hub {
         observed: f64,
         expected: f64,
         events: &mut Vec<HostEvent>,
-        back: Option<([f64; 3], Option<super::prediction::MoveBoundary>)>,
+        setback: Setback,
     ) -> bool {
+        let (allow_setback, back) = match setback {
+            Setback::Allow(back) => (true, back),
+            Setback::Skip => (false, None),
+        };
         let ticks = self.ticks;
         let Some(ac) = self.anticheat.as_deref_mut() else {
             return false;
@@ -900,8 +934,11 @@ impl Hub {
         if !v.log {
             return false;
         }
-        let lag_suppressed = v.restrict && ac.is_lagging();
-        let restricted = v.restrict && !lag_suppressed;
+        let lag_suppressed = v.restrict && allow_setback && ac.is_lagging();
+        let restricted = v.restrict && allow_setback && !lag_suppressed;
+        let sends_setback = restricted
+            && !matches!(check, Check::Combat | Check::Ground)
+            && self.guests[i].awaiting_teleport.is_none();
         if let Some(recorder) = ac.recorder.as_deref_mut() {
             let conn = self.guests[i].conn;
             recorder.flag(conn, check.name(), weight, v.vl, restricted, false, ticks);
@@ -926,7 +963,7 @@ impl Hub {
             ", attacks restricted"
         } else if restricted && check == Check::Ground {
             ", claim dropped"
-        } else if restricted {
+        } else if sends_setback {
             ", sent back"
         } else {
             ""
@@ -968,10 +1005,7 @@ impl Hub {
                 );
             }
         }
-        if restricted
-            && !matches!(check, Check::Combat | Check::Ground)
-            && self.guests[i].awaiting_teleport.is_none()
-        {
+        if sends_setback {
             if check == Check::Blatant
                 && let Some((back, boundary)) = back
             {

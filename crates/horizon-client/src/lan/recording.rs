@@ -80,6 +80,9 @@ impl Hub {
                 }
                 if placed {
                     record.pinged(ticks);
+                    if g.awaiting_teleport.is_some() && g.teleport_barrier_ping.is_none() {
+                        g.teleport_barrier_ping = Some(ticks);
+                    }
                 }
             }
         });

@@ -6397,6 +6397,7 @@ impl Hub {
                         self.guests.update(i, |g| {
                             g.position = at;
                             g.awaiting_teleport = None;
+                            g.teleport_barrier_ping = None;
                             // The prediction's replay starts again where the client now is.
                             if recording {
                                 let kept = g.awaiting_keeps_motion;
@@ -6863,20 +6864,10 @@ impl Hub {
         }
         // updateAwaitingTeleport: moves wait for the client to accept the
         // teleport, which is sent again after 20 ticks without an answer.
-        // Extend the resend timer when outbound congestion / unanswered pings show
-        // the prior teleport has not round-tripped yet, so rotating the teleport ID
-        // cannot livelock `awaiting_teleport`.
+        // Never rotate `teleport_counter` while a causal post-teleport ping barrier
+        // or congestion/RTT fallback shows the prior teleport has not round-tripped yet.
         if let Some((_, at)) = g.awaiting_teleport {
-            let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
-            let pending = g.sender.pending.load(std::sync::atomic::Ordering::Relaxed);
-            let mut wait = 20u64;
-            if unanswered > 10 {
-                wait = wait.max(unanswered.saturating_add(15).min(200));
-            }
-            if pending >= 64 << 10 {
-                wait = wait.max(60);
-            }
-            if self.ticks.saturating_sub(g.teleport_tick) > wait {
+            if self.teleport_resend_due(g) {
                 let claim = pos.unwrap_or(g.position);
                 self.note_pullback(i, Cause::Unanswered, at, claim, ctx);
                 self.resend_teleport(i, Some(at));
@@ -6886,6 +6877,50 @@ impl Hub {
         let to = pos.unwrap_or(g.position);
         let rot = rot.unwrap_or((g.yaw, g.pitch));
         self.position_change(i, to, rot, flags, shape, Hearing::Heard, ctx, events);
+    }
+
+    /// Whether an unanswered `awaiting_teleport` should be resent with a new id.
+    ///
+    /// Vanilla resends after 20 ticks, which assumes low latency. Over FIFO TCP, rotating
+    /// `teleport_counter` before the client has processed the prior `PlayerPosition` drops its
+    /// eventual `AcceptTeleportation` and livelocks the player frozen in place.
+    fn teleport_resend_due(&self, g: &Guest) -> bool {
+        let elapsed = self.ticks.saturating_sub(g.teleport_tick);
+        if elapsed <= 20 {
+            return false;
+        }
+        // Causal FIFO TCP barrier: when tick-end pings are active, `teleport_barrier_ping` is
+        // the first `Ping` queued strictly after the pending `PlayerPosition`. Both vanilla and
+        // Horizon clients answer `Ping` on the main thread in packet order after `PlayerPosition`:
+        // - If the client has not answered that ping yet, the teleport is still in transit/queued.
+        // - Once the client has answered at or past `barrier` without confirming the teleport,
+        //   vanilla's 20-tick resend fires normally.
+        if let Some(barrier) = g.teleport_barrier_ping
+            && let Some(record) = g.record.as_deref()
+            && record.last_pinged().is_some_and(|p| p >= barrier)
+        {
+            return record.seen().is_some_and(|seen| seen >= barrier);
+        }
+        // Fallback when no post-teleport ping barrier is active (anticheat/recording disabled,
+        // region clock handover, or tests driving `Record` directly): extend the 20-tick timer
+        // to cover observed unanswered-ping backlog, measured KeepAlive RTT, and queued outbound
+        // bytes without a low cap that would re-trigger livelock during multi-second stalls.
+        let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
+        let pending = g.sender.pending.load(std::sync::atomic::Ordering::Relaxed);
+        let rtt_ms = g.latency.load(std::sync::atomic::Ordering::Relaxed).max(0) as u64;
+        let mut wait = 20u64;
+        if unanswered > 10 {
+            wait = wait.max(unanswered.saturating_add(15));
+        }
+        if rtt_ms > 500 {
+            let rtt_ticks = rtt_ms.saturating_add(49) / 50;
+            wait = wait.max(rtt_ticks.saturating_mul(2).saturating_add(20));
+        }
+        if pending >= 64 << 10 {
+            let drain_ticks = (pending as u64 / 800).max(60);
+            wait = wait.max(drain_ticks);
+        }
+        elapsed > wait
     }
 
     /// `handleMovePlayer` while a teleport awaits its accept (`updateAwaitingTeleport`): the move's
@@ -7992,6 +8027,7 @@ impl Hub {
     fn begin_landing(g: &mut Guest) {
         g.landing = true;
         g.awaiting_teleport = None;
+        g.teleport_barrier_ping = None;
         g.teleport_counter = g.teleport_counter.wrapping_add(1) & 0x7FFF_FFFF;
     }
 
