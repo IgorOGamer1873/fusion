@@ -301,6 +301,7 @@ pub(super) fn propose(
             group: Default::default(),
             costed: costed.clone(),
             spawner: None,
+            spawner_active: None,
             checked: Default::default(),
         };
         let mut lane = Lane::new(state);
@@ -542,6 +543,7 @@ mod tests {
                 group: Default::default(),
                 costed: Vec::new(),
                 spawner: None,
+                spawner_active: None,
                 checked: Default::default(),
             };
             let lane = LaneFinalize {
