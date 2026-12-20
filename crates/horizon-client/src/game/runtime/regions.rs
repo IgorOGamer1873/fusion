@@ -670,14 +670,14 @@ pub(in crate::game) struct SetShared {
     /// Chunks the server's game still holds in sections a region owns now (it claimed them since): the region's
     /// streamer loads none of them until the server's has unloaded (and saved) it.
     server_held: std::sync::RwLock<FxHashSet<(i32, i32)>>,
-    /// Published under the write lock so steady regions need no shared read lock per column.
-    has_server_held: AtomicBool,
+    /// False only while the server holds no columns and no nonempty update is pending.
+    check_server_held: AtomicBool,
 }
 
 impl SetShared {
     /// Whether the server's game still holds chunk `(x, z)` of a region's section.
     pub(super) fn server_holds(&self, chunk: (i32, i32)) -> bool {
-        if !self.has_server_held.load(Ordering::Acquire) {
+        if !self.check_server_held.load(Ordering::Acquire) {
             return false;
         }
         let held = self
@@ -690,14 +690,21 @@ impl SetShared {
     /// The chunks the server's game holds that are not its own any more (`chunks`: all it holds).
     pub(super) fn set_server_held(&self, chunks: impl Iterator<Item = (i32, i32)>) {
         let held: FxHashSet<(i32, i32)> = chunks.filter(|&c| !self.server_owns(c)).collect();
+        // Only the server thread writes this set. Make readers take the lock before
+        // acquiring it for the first held column, so none bypass a pending write.
+        let empty = held.is_empty();
+        if !empty {
+            self.check_server_held.store(true, Ordering::Release);
+        }
         let mut slot = self
             .server_held
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if *slot != held {
             *slot = held;
-            self.has_server_held
-                .store(!slot.is_empty(), Ordering::Release);
+            if empty {
+                self.check_server_held.store(false, Ordering::Release);
+            }
         }
     }
 
