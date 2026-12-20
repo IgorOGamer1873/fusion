@@ -399,11 +399,16 @@ impl Launcher {
             36.,
             &t,
         )
-        .when(!self.checking_updates, |b| {
-            b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.check_updates(true);
-                cx.notify();
-            }))
+        .map(|b| {
+            if self.checking_updates {
+                // Dimmed and inert, as the other busy buttons (glass_servers.rs, glass_mods.rs).
+                b.opacity(0.4).cursor_default()
+            } else {
+                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.check_updates(true);
+                    cx.notify();
+                }))
+            }
         });
         let actions = div()
             .flex()
