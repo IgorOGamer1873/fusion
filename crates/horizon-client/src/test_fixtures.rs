@@ -9,10 +9,10 @@ use crate::{
     blocks::BlockFacts,
     motion::MotionResources,
 };
-use horizon_world::block_collision::BlockCollisionRegistry;
+use horizon_world::{block_collision::BlockCollisionRegistry, suffocation::SuffocationRegistry};
 use std::{
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 pub(crate) struct Vanilla {
@@ -21,7 +21,8 @@ pub(crate) struct Vanilla {
     pub assets: Assets,
     pub render: RenderAssets,
     pub facts: BlockFacts,
-    pub collision: BlockCollisionRegistry<'static>,
+    pub collision: Arc<BlockCollisionRegistry<'static>>,
+    pub suffocation: SuffocationRegistry<'static>,
     pub motion: MotionResources,
 }
 
@@ -48,14 +49,18 @@ pub(crate) fn vanilla() -> Option<&'static Vanilla> {
                 ))
                 .unwrap();
             let facts = BlockFacts::load(&root, assets.registry).unwrap();
-            let collision = crate::collisions::load(&root, assets.registry).unwrap();
+            let collision = Arc::new(crate::collisions::load(&root, assets.registry).unwrap());
             let motion = MotionResources::load(&root, &assets).unwrap();
+            let suffocation =
+                crate::mobs::suffocation::bind(Arc::clone(&collision), &motion.causes_suffocation)
+                    .unwrap();
             Some(Vanilla {
                 root,
                 facts,
                 assets,
                 render,
                 collision,
+                suffocation,
                 motion,
             })
         })

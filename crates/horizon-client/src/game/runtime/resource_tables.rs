@@ -92,6 +92,10 @@ impl Resources {
     pub(super) fn collision(&self) -> &BlockCollisionRegistry<'static> {
         &self.core.collision
     }
+    #[cfg(test)]
+    pub(super) fn collision_arc(&self) -> Arc<BlockCollisionRegistry<'static>> {
+        Arc::clone(&self.core.collision)
+    }
     pub(super) fn suffocation(&self) -> &horizon_world::suffocation::SuffocationRegistry<'static> {
         &self.core.suffocation
     }

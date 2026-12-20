@@ -183,14 +183,13 @@ impl Game<'_> {
                     motion.item_use_speed = item_use.map(|(speed, _)| speed);
                     motion.item_use_slows_sprint = item_use.is_some_and(|(_, slows)| slows);
                 }
+                let suffocation = self
+                    .world_tables
+                    .as_ref()
+                    .map_or_else(|| self.res.suffocation(), |t| &t.suffocation);
                 let run = |body: &mut PlayerMotion, keys, sprinting| {
                     // Game.sync_player_body's part that depends on the blocks.
-                    body.nudge = super::closest_space_nudge(
-                        body,
-                        &self.world,
-                        self.res.facts(),
-                        self.res.collision(),
-                    );
+                    body.nudge = super::closest_space_nudge(body, &self.world, suffocation);
                     MotionWorld {
                         entities: &[],
                         player: body,
@@ -276,11 +275,64 @@ impl Game<'_> {
         let g = host.hub.guest(conn).expect("found above");
         let replay = g.replay.as_deref().expect("played above");
         let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
+        let dimensions = g.motion.as_deref().map_or(
+            horizon_client::pose::Dimensions {
+                width: 0.6,
+                height: 1.8,
+                eye_height: 1.62,
+            },
+            |m| m.dimensions,
+        );
+        let border = self.border.geometry();
+        let agreed = horizon_client::lan::prediction::setback::safe_setback_position(
+            &self.world,
+            self.collision,
+            Some(border),
+            dimensions,
+            &g.collision_exclusions,
+            agreed,
+        );
+        let mut over = over;
+        if let Some(from) = over.gross_from {
+            over.gross_from = Some(
+                horizon_client::lan::prediction::setback::safe_setback_position(
+                    &self.world,
+                    self.collision,
+                    Some(border),
+                    dimensions,
+                    &g.collision_exclusions,
+                    from,
+                ),
+            );
+        }
         let events = host
             .hub
             .anticheat_prediction(conn, &over, agreed, boundary, dim, &using);
         for event in events {
             self.lan_log_event(event);
+        }
+    }
+
+    /// Records a dynamic block-entity collision shape change (such as a shulker lid opening or
+    /// closing) for nearby guests' prediction records so the RTT gap before the client receives
+    /// the block event is excused cleanly without broadening static excuses.
+    pub(in crate::game) fn note_dynamic_collision_change(&mut self, pos: [i32; 3]) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if !host.hub.recording() {
+            return;
+        }
+        let tick = host.hub.ticks;
+        let dim = self.dim.id();
+        let positions = [(pos[0], pos[1], pos[2])];
+        let bounds = (pos, pos);
+        for i in 0..host.hub.guests.len() {
+            if host.hub.guests[i].dimension == dim {
+                host.hub.guests.update(i, |g| {
+                    horizon_client::lan::prediction::note_changes(g, tick, bounds, &positions);
+                });
+            }
         }
     }
 
