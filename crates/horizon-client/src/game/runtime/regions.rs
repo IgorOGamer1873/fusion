@@ -8733,6 +8733,15 @@ pub(super) mod tests {
                     ScheduleResult::Added,
                     "scheduling at the unpacked position must succeed instead of returning Duplicate"
                 );
+                let mut ran_rescheduled = Vec::new();
+                born.game
+                    .block_ticks
+                    .blocks
+                    .tick(103, 100, |_| true, |_, t| {
+                        ran_rescheduled.push((t.pos, t.trigger_tick));
+                    })
+                    .unwrap();
+                assert_eq!(ran_rescheduled, vec![(lend_block, 103)]);
 
                 // Return the worker's chunks back via take_region_back with return_chunk still
                 // holding unpacked pending ticks.
