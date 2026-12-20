@@ -199,7 +199,7 @@ fn a_lock_error_never_downloads_or_changes_installed_files() {
     .unwrap_err();
     assert!(error.contains("cannot lock mod browser"), "{error}");
     assert!(!home.join(MANIFEST).exists());
-    assert!(!home.join("horizon-mods").exists());
+    assert!(!home.join("fusion-mods").exists());
     fs::remove_dir_all(home).unwrap();
 }
 
@@ -304,7 +304,7 @@ fn a_mod_the_player_put_there_is_never_replaced() {
     let bytes = ruby("1.0");
     let index = registry("1.0", &bytes, "file:///ruby.hmod");
     let home = scratch("theirs");
-    fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    fs::create_dir_all(home.join("fusion-mods")).unwrap();
     fs::write(home.join("horizon-mods/ruby.hmod"), b"their own").unwrap();
     let error = install(&index, &home, "ruby", &serve(bytes)).unwrap_err();
     assert!(error.contains("already in horizon-mods"), "{error}");
@@ -344,7 +344,7 @@ fn code_packages_never_reach_the_content_browser_install_path() {
     assert!(!home.join(MANIFEST).exists());
 
     // A code package installed through the launcher is not silently replaced by content.
-    fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    fs::create_dir_all(home.join("fusion-mods")).unwrap();
     fs::write(home.join("horizon-mods/ruby.hmod"), &bytes).unwrap();
     fs::write(home.join(MANIFEST), serde_json::json!({"entries": [{
         "source": "horizon", "project": "ruby", "version": "1.0", "file": "horizon-mods/ruby.hmod"

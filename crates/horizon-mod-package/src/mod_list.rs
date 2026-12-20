@@ -9,11 +9,11 @@ use std::{
     path::Path,
 };
 
-pub const FILE: &str = "horizon-mods.txt";
+pub const FILE: &str = "fusion-mods.txt";
 /// The `horizon-mods.txt` key of [`ModList::wasm_memory_cap_mib`].
 const WASM_MEMORY_CAP: &str = "wasm.memory_cap_mib";
 /// The folder holding `.hmod` files, beside `options.txt`.
-pub const DIR: &str = "horizon-mods";
+pub const DIR: &str = "fusion-mods";
 /// Where the launcher installs native mods (`<id>.hmod`), beside [`DIR`]. They run only in a
 /// game the launcher built with them.
 pub const NATIVE_DIR: &str = "horizon-native-mods";

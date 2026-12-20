@@ -369,8 +369,8 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("launch-selection-{}-{nonce}", std::process::id()));
         for (file, id) in [
-            ("horizon-mods/base.hmod", "base"),
-            ("other/horizon-mods/other.hmod", "other"),
+            ("fusion-mods/base.hmod", "base"),
+            ("other/fusion-mods/other.hmod", "other"),
             ("workspace/dev.hmod", "dev"),
         ] {
             let path = root.join(file);

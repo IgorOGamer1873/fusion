@@ -8,7 +8,7 @@
 use std::{fs, io, path::Path};
 
 /// The game's extras file, beside `options.txt`.
-pub const FILE: &str = "horizon-extras.txt";
+pub const FILE: &str = "fusion-extras.txt";
 /// The key No AI is kept under there.
 pub const KEY: &str = "noAi";
 /// The one line every AI surface answers with while No AI is on.

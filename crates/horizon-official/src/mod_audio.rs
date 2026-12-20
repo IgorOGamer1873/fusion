@@ -28,7 +28,7 @@ pub struct Setting;
 
 impl Store for Setting {
     fn file(&self) -> &'static str {
-        "horizon-extras.txt"
+        "fusion-extras.txt"
     }
     fn owns(&self, key: &str) -> bool {
         key == KEY

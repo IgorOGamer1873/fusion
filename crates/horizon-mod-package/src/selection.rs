@@ -189,9 +189,9 @@ mod tests {
     #[test]
     fn content_toggles_apply_in_both_folders() {
         let home = Scratch::new();
-        let first = home.package("horizon-mods", "first", false);
+        let first = home.package("fusion-mods", "first", false);
         let second = home.package("horizon-native-mods", "second", false);
-        home.package("horizon-mods", "disabled", false);
+        home.package("fusion-mods", "disabled", false);
         home.package("horizon-native-mods", "also_disabled", false);
         let enabled = BTreeSet::from(["first".into(), "second".into()]);
         let selected: Vec<_> = content_packages(&home.0, &enabled, &[])
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn content_candidates_do_not_load_native_inputs_even_when_enabled_or_developed() {
         let home = Scratch::new();
-        let native = home.package("horizon-mods", "native", true);
+        let native = home.package("fusion-mods", "native", true);
         home.package("horizon-native-mods", "other_native", true);
         let plain = home.package("horizon-native-mods", "plain", false);
         let external = home.package("workspace", "external", false);
@@ -217,9 +217,9 @@ mod tests {
     #[test]
     fn development_paths_are_appended_once_and_invalid_packages_are_skipped() {
         let home = Scratch::new();
-        let discovered = home.package("horizon-mods", "discovered", false);
+        let discovered = home.package("fusion-mods", "discovered", false);
         let external = home.package("workspace", "external", false);
-        let invalid = home.0.join("horizon-mods/invalid.hmod");
+        let invalid = home.0.join("fusion-mods/invalid.hmod");
         fs::write(&invalid, b"not a package").unwrap();
         let enabled = BTreeSet::from(["discovered".into(), "invalid".into()]);
         let dev = [discovered.clone(), external.clone(), invalid];

@@ -362,7 +362,7 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&encoder, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(game.path().join("horizon-export.txt"), "encoder=encoder\n").unwrap();
+        fs::write(game.path().join("fusion-export.txt"), "encoder=encoder\n").unwrap();
         let state = NativeExport::default();
         let mut spec =
             export_spec(&ExportRequest::new("take", [16, 16], (30, 1), 1), 8192).unwrap();
@@ -454,7 +454,7 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&encoder, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(game.join("horizon-export.txt"), "encoder=encoder\n").unwrap();
+        fs::write(game.join("fusion-export.txt"), "encoder=encoder\n").unwrap();
         encoder
     }
 

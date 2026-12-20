@@ -118,5 +118,6 @@
   "horizon.pages.extras.tooltip": "Adições opcionais ao jogo básico. O Fusion liga algumas no primeiro início; cada uma tem seu botão aqui.",
   "horizon.pages.open.mods": "Mods...",
   "horizon.mods.open_folder": "Abrir pasta de mods",
-  "horizon.extras.own_name_tag": "Meu nome em terceira pessoa"
+  "horizon.extras.own_name_tag": "Meu nome em terceira pessoa",
+  "horizon.pages.mods.tooltip": "Mods no formato do Horizon, da pasta fusion-mods. Cada um roda isolado."
 }

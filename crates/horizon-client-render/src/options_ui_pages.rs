@@ -139,8 +139,14 @@ impl OptionsUi {
                 Some(open("horizon.pages.open.studio", Page::Studio)),
             ),
             Row::Buttons(agent, Some(self.extra_button(s, crate::extras::Item::NoAi))),
-            // Fusion: no Browse Mods button. Its list is one only the Horizon launcher fetches.
         ];
+        // Fusion: no Browse Mods button. Its list is one only the Horizon launcher fetches.
+        if horizon_core::release::NAME != "Fusion" {
+            rows.push(Row::Buttons(
+                open("horizon.mods.browse", Page::ModBrowser),
+                None,
+            ));
+        }
         self.added_entries(&mut rows);
         rows
     }

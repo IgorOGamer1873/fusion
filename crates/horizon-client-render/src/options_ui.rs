@@ -9091,7 +9091,7 @@ mod tests {
                 Page::SplitSetup,
                 Page::Studio,
                 Page::Agent,
-                Page::ModBrowser,
+                // Fusion: no Page::ModBrowser (see options_ui_pages.rs)
             ]
         );
         // No AI greys AI Agent... out and moves neither it nor the switch (#18635).
@@ -9664,6 +9664,7 @@ mod tests {
     /// Browse Mods is on the Horizon settings page (the Mods footer has only Open Mods Folder
     /// and Back): clicking it lists the registry's mods and opens the browser.
     #[test]
+    #[ignore = "Fusion has no Browse Mods button: its list needs the Horizon launcher"]
     fn browse_mods_opens_the_registry_browser_from_the_horizon_page() {
         let atlas = atlas();
         let size = (960.0, 540.0);

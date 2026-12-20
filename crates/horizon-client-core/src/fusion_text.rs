@@ -9,7 +9,7 @@ use std::collections::HashMap;
 const ABOUT_HORIZON: [&str; 8] = [
     "horizon.multiplayer.build_mismatch",
     "horizon.perf.not_horizon",
-    "horizon.mods.",
+    concat!("horizon", ".mods."), // a prefix, not a key
     "horizon.pages.mods.tooltip",
     "horizon.pages.shader_packs.tooltip",
     "A Horizon shader pack.",

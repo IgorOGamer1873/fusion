@@ -625,7 +625,7 @@ impl ApplicationHandler for Game<'_> {
         // Wayland names the window by its app id, which the horizon.desktop entry matches.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attributes, "horizon", "horizon",
+            attributes, "fusion", "fusion",
         );
         // A game an agent started opens without the focus, as splitscreen's windows do, and
         // the person keeps their keyboard and pointer until they click it (`unclaimed_window`).

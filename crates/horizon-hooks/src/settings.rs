@@ -205,15 +205,15 @@ mod tests {
 
     #[test]
     fn each_store_reads_only_its_own_lines() {
-        let zoom = Switch::new("horizon-extras.txt", "zoom");
-        let pad = Switch::new("horizon-pad.txt", "rumble");
+        let zoom = Switch::new("fusion-extras.txt", "zoom");
+        let pad = Switch::new("fusion-pad.txt", "rumble");
         let stores: [&dyn Store; 2] = [&zoom, &pad];
         let mut asked = Vec::new();
         load_into(&stores, &mut |file| {
             asked.push(file.to_owned());
             match file {
                 // The engine's own lines, and a key the store's name merely starts.
-                "horizon-extras.txt" => Some("fps:true\nzoom : true\nzoomLevel:4\n".into()),
+                "fusion-extras.txt" => Some("fps:true\nzoom : true\nzoomLevel:4\n".into()),
                 _ => Some("zoom:true\nrumble:maybe\n".into()),
             }
         });
@@ -222,7 +222,7 @@ mod tests {
         assert!(!pad.on());
         assert_eq!(
             asked,
-            ["horizon-extras.txt", "horizon-pad.txt"],
+            ["fusion-extras.txt", "fusion-pad.txt"],
             "each file read once"
         );
     }
@@ -231,13 +231,13 @@ mod tests {
     /// no file) doesn't keep the value the last load gave it.
     #[test]
     fn a_key_missing_from_the_file_loads_as_its_default() {
-        let zoom = Switch::new("horizon-extras.txt", "zoom");
-        let pad = Switch::new("horizon-pad.txt", "rumble");
+        let zoom = Switch::new("fusion-extras.txt", "zoom");
+        let pad = Switch::new("fusion-pad.txt", "rumble");
         let stores: [&dyn Store; 2] = [&zoom, &pad];
         load_into(&stores, &mut |_| Some("zoom:true\nrumble:true\n".into()));
         assert!(zoom.on() && pad.on());
         load_into(&stores, &mut |file| {
-            (file == "horizon-extras.txt").then(|| "fps:true\n".into())
+            (file == "fusion-extras.txt").then(|| "fps:true\n".into())
         });
         assert!(!zoom.on(), "its key isn't in this file");
         assert!(!pad.on(), "its file doesn't exist");
@@ -245,45 +245,45 @@ mod tests {
 
     #[test]
     fn a_shared_file_gets_the_stores_lines_after_the_engines() {
-        let zoom = Switch::new("horizon-extras.txt", "zoom");
-        let pad = Switch::new("horizon-pad.txt", "rumble");
+        let zoom = Switch::new("fusion-extras.txt", "zoom");
+        let pad = Switch::new("fusion-pad.txt", "rumble");
         let stores: [&dyn Store; 2] = [&zoom, &pad];
         let mut text = "fps:true\n".to_owned();
-        assert!(append_lines(&stores, "horizon-extras.txt", &mut text));
+        assert!(append_lines(&stores, "fusion-extras.txt", &mut text));
         assert_eq!(text, "fps:true\nzoom:false\n");
         zoom.set(true);
         let mut text = String::new();
-        assert!(!append_lines(&stores, "horizon-extras.txt", &mut text));
+        assert!(!append_lines(&stores, "fusion-extras.txt", &mut text));
         assert_eq!(text, "zoom:true\n");
     }
 
     #[test]
     fn own_files_appear_once_changed_and_keep_lines_nobody_owns() {
         let dir = scratch("own-files");
-        let pad = Switch::new("horizon-pad.txt", "rumble");
-        let zoom = Switch::new("horizon-extras.txt", "zoom");
+        let pad = Switch::new("fusion-pad.txt", "rumble");
+        let zoom = Switch::new("fusion-extras.txt", "zoom");
         let stores: [&dyn Store; 2] = [&pad, &zoom];
-        save_files(&stores, &dir, &["horizon-extras.txt"]);
+        save_files(&stores, &dir, &["fusion-extras.txt"]);
         assert!(
-            !dir.join("horizon-pad.txt").exists(),
+            !dir.join("fusion-pad.txt").exists(),
             "defaults make no file"
         );
         assert!(
-            !dir.join("horizon-extras.txt").exists(),
+            !dir.join("fusion-extras.txt").exists(),
             "the engine writes that one"
         );
         pad.set(true);
-        save_files(&stores, &dir, &["horizon-extras.txt"]);
+        save_files(&stores, &dir, &["fusion-extras.txt"]);
         assert_eq!(
-            fs::read_to_string(dir.join("horizon-pad.txt")).unwrap(),
+            fs::read_to_string(dir.join("fusion-pad.txt")).unwrap(),
             "rumble:true\n"
         );
         // Another build's line stays; the store's own line is rewritten, not repeated.
-        fs::write(dir.join("horizon-pad.txt"), "rumble:true\ndeadzone:0.2\n").unwrap();
+        fs::write(dir.join("fusion-pad.txt"), "rumble:true\ndeadzone:0.2\n").unwrap();
         pad.set(false);
-        save_files(&stores, &dir, &["horizon-extras.txt"]);
+        save_files(&stores, &dir, &["fusion-extras.txt"]);
         assert_eq!(
-            fs::read_to_string(dir.join("horizon-pad.txt")).unwrap(),
+            fs::read_to_string(dir.join("fusion-pad.txt")).unwrap(),
             "rumble:false\ndeadzone:0.2\n"
         );
         let _ = fs::remove_dir_all(dir);

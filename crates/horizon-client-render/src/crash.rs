@@ -1477,7 +1477,7 @@ mod tests {
         assert!(path.ends_with("debug/disconnect-2026-10-14_09.05.07-client.txt"));
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "---- Horizon Network Protocol Error Report ----");
+        assert_eq!(lines[0], "---- Fusion Network Protocol Error Report ----");
         assert!(lines[1].starts_with("// "));
         assert_eq!(
             lines[2],
@@ -1501,7 +1501,7 @@ mod tests {
     fn the_report_reads_like_vanillas() {
         let text = report().text();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "---- Horizon Crash Report ----");
+        assert_eq!(lines[0], "---- Fusion Crash Report ----");
         assert!(lines[1].starts_with("// "));
         assert_eq!(lines[3], "Time: 2026-10-14 09:05:07");
         assert_eq!(lines[4], "Description: Unexpected error");
@@ -1513,7 +1513,7 @@ mod tests {
         );
         assert!(text.contains("-- Head --\nThread: Render thread\n"));
         assert!(text.contains(
-            "-- System Details --\nDetails:\n\tHorizon Version: 0.1.0\n\tMinecraft Version: 26.3\n\tGraphics: Test GPU (Vulkan), driver 1.0\n"
+            "-- System Details --\nDetails:\n\tFusion Version: 0.1.0\n\tMinecraft Version: 26.3\n\tGraphics: Test GPU (Vulkan), driver 1.0\n"
         ));
         assert!(text.ends_with(
             "-- Last 1 log lines --\n[09:05:06] [Render thread/INFO]: load assets: 1.20s\n"
@@ -1717,7 +1717,7 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(
                 lines[..2],
-                ["---- Horizon Crash Report ----", "test: modded"]
+                ["---- Fusion Crash Report ----", "test: modded"]
             );
             assert!(lines[2].starts_with("// "));
         });

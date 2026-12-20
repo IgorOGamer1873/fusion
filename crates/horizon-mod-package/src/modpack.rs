@@ -19,7 +19,7 @@ const OVERRIDES: &str = "overrides/";
 const MAX_OVERRIDE: u64 = 64 << 20;
 const MAX_OVERRIDES: u64 = 256 << 20;
 /// The settings files an override may replace.
-const SETTINGS: [&str; 3] = ["options.txt", "horizon-graphics.txt", "horizon-extras.txt"];
+const SETTINGS: [&str; 3] = ["options.txt", "fusion-graphics.txt", "fusion-extras.txt"];
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -215,7 +215,7 @@ impl Modpack {
         let mut entry = zip
             .by_name(&format!("{OVERRIDES}{name}"))
             .map_err(|e| format!("{name}: {e}"))?;
-        let target = home.join(name);
+        let target = home.join(crate::fusion_names::path(name));
         if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -250,6 +250,8 @@ impl Modpack {
 /// An override's path under `overrides/`: a settings file, a resource pack
 /// zip, or the stored settings of one of the pack's mods. Plain parts only.
 fn check_override(path: &str, manifest: &Manifest) -> Result<(), String> {
+    let fusion = crate::fusion_names::path(path);
+    let path = fusion.as_str();
     let bad = || {
         format!(
             "overrides/{path}: only {}, resourcepacks/<name>.zip and horizon-mods/{STORAGE_DIR}/<a listed mod>/ may be overridden",
@@ -266,7 +268,7 @@ fn check_override(path: &str, manifest: &Manifest) -> Result<(), String> {
     let ok = match parts.as_slice() {
         [file] => SETTINGS.contains(file),
         ["resourcepacks", name] => plain(name) && name.ends_with(".zip"),
-        ["horizon-mods", dir, id, rest @ ..] => {
+        ["fusion-mods", dir, id, rest @ ..] => {
             *dir == STORAGE_DIR
                 && manifest.mods.iter().any(|m| m.id == *id)
                 && !rest.is_empty()
@@ -336,7 +338,8 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         Modpack::extract_overrides(&path, &home).unwrap();
         let options = std::fs::read_to_string(home.join("options.txt")).unwrap();
         assert_eq!(options, "renderDistance:8\n");
-        let corner = home.join(format!("horizon-mods/{STORAGE_DIR}/coords_hud/corner.txt"));
+        // Fusion: a pack written for Horizon lands under Fusion's folder.
+        let corner = home.join(format!("fusion-mods/{STORAGE_DIR}/coords_hud/corner.txt"));
         assert!(corner.is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -440,7 +443,7 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         );
         let home = dir.join("home");
         assert!(Modpack::extract_overrides_with_limits(&path, &home, 16, 128).is_err());
-        assert!(!home.join("horizon-graphics.txt").exists());
+        assert!(!home.join("fusion-graphics.txt").exists());
         assert!(!home.join("options.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -476,7 +479,7 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
         let home = dir.join("home");
         assert!(Modpack::extract_overrides(&path, &home).is_err());
-        assert!(!home.join("horizon-graphics.txt").exists());
+        assert!(!home.join("fusion-graphics.txt").exists());
         assert!(!home.join("options.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

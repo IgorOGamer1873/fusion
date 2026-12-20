@@ -552,7 +552,7 @@ mod tests {
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(
-            game.join("horizon-export.txt"),
+            game.join("fusion-export.txt"),
             format!("encoder=test-encoder\n{options}"),
         )
         .unwrap();

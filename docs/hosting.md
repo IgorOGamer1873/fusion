@@ -83,8 +83,6 @@ Keep these three programs together. If you unpacked a source archive without Git
 set `HORIZON_GAME_BUILD_ID` to the full commit hash of that archive before building.
 You still need the prepared game files in step 2.
 
-On Nix and NixOS, the repository's flake builds `horizon-server` from source and has a
-`services.horizon-server` module: [nix.md](nix.md).
 
 The Horizon launcher also installs releases. Every release folder holds `horizon-server`, so you can run it
 from there too.

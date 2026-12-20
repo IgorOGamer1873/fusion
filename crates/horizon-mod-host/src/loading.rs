@@ -43,7 +43,8 @@ fn carry_legacy_builtin_opt_ins(
             continue;
         }
         for entry in &manifest.legacy_enabled_from {
-            let text = match std::fs::read_to_string(player_dir.join(&entry.file)) {
+            let file = horizon_mod_package::fusion_names::name(&entry.file);
+            let text = match std::fs::read_to_string(player_dir.join(file)) {
                 Ok(text) => text,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
@@ -399,14 +400,14 @@ mod tests {
         let player = legacy.join("player");
         std::fs::create_dir_all(&player).unwrap();
         std::fs::write(
-            player.join("horizon-extras.txt"),
+            player.join("fusion-extras.txt"),
             "sort:true\nsort:false\nsort:invalid\n",
         )
         .unwrap();
         super::carry_legacy_builtin_opt_ins(&legacy, &player, &manifests, &[]).unwrap();
         assert!(!legacy.join(horizon_mod_package::mod_list::FILE).exists());
         std::fs::write(
-            player.join("horizon-extras.txt"),
+            player.join("fusion-extras.txt"),
             "mouseTweaks:true\nsort:false\n",
         )
         .unwrap();

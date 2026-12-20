@@ -13,7 +13,7 @@
 use std::{fs, io, path::Path};
 
 /// The game's extras file.
-pub const FILE: &str = "horizon-extras.txt";
+pub const FILE: &str = "fusion-extras.txt";
 /// Other players' cosmetics: `shown`, `name_tags` or `hidden` (`true` and `false` from before);
 /// no line, not chosen yet (`effective`).
 pub const OTHERS: &str = "cosmeticsOthers";

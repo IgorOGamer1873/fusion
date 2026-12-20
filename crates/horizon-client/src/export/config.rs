@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-const CONFIG_FILE: &str = "horizon-export.txt";
+const CONFIG_FILE: &str = "fusion-export.txt";
 // FFmpeg's libavformat/movenc.h flags that can reopen fd: for reading.
 const FASTSTART: u32 = 1 << 7;
 const GLOBAL_SIDX: u32 = 1 << 14;

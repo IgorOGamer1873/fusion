@@ -180,7 +180,7 @@ fn invalid_startup_settings_publish_and_report_refusals_on_both_sides() {
                 "id='example'\nname='Example'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[wasm]\nsha512='{}'\ntoolchain='test'\nbuilt_with='test'\n",
                 horizon_mod_package::manifest::sha512_of(&module),
             )).unwrap();
-            fs::write(game.join("horizon-mods.txt"), "mod.example:true\n").unwrap();
+            fs::write(game.join("fusion-mods.txt"), "mod.example:true\n").unwrap();
             // Distinct settings locations make either accidental fallback observable.
             fs::write(game.join("options.txt"), "wasm.compile_timeout_secs:120\n").unwrap();
             fs::write(

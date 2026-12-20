@@ -9,7 +9,7 @@
 //! the same offline UUID (and inventory on a friend's world) every time.
 use std::{fs, path::Path};
 
-pub const FILE: &str = "horizon-player.txt";
+pub const FILE: &str = "fusion-player.txt";
 const KEY: &str = "name:";
 
 /// StringUtil.isValidPlayerName, plus not empty (the login screen sends at least one character).

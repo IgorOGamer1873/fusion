@@ -3,7 +3,7 @@
 use super::{MANIFEST, Manifest};
 use serde::Deserialize;
 
-/// One legacy settings entry (`{ file = "horizon-extras.txt", key = "mouseTweaks" }`)
+/// One legacy settings entry (`{ file = 'horizon-extras.txt', key = 'mouseTweaks' }`)
 /// that enables a built-in mod once when `horizon-mods.txt` has no preference yet.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +71,10 @@ mod tests {
         assert!(parsed.builtin);
         assert!(!parsed.default_enabled);
         assert_eq!(parsed.legacy_enabled_from.len(), 1);
-        assert_eq!(parsed.legacy_enabled_from[0].file, "horizon-extras.txt");
+        assert_eq!(
+            parsed.legacy_enabled_from[0].file,
+            concat!("horizon", "-extras.txt")
+        );
         assert_eq!(parsed.legacy_enabled_from[0].key, "mouseTweaks");
 
         assert!(

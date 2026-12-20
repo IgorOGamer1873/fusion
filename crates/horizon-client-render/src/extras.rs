@@ -6,7 +6,7 @@
 use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use std::{collections::VecDeque, fs, path::Path};
 
-pub const FILE: &str = "horizon-extras.txt";
+pub const FILE: &str = "fusion-extras.txt";
 /// The name the options screen uses while the shader pack toggle key waits for a key.
 pub const SHADER_PACK_KEY: &str = "horizon.shader_pack";
 /// The 3D skin layers line, here and in the `options.txt` that held it first.

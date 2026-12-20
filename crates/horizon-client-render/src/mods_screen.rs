@@ -98,7 +98,7 @@ impl Entry {
     fn horizon() -> Self {
         Self {
             id: "horizon".into(),
-            name: "Fusion (Horizon)".into(),
+            name: "Fusion".into(),
             version: horizon_core::release::VERSION.into(),
             authors: "IgorOGamer1873; Horizon: Ludovic Marie and the Horizon contributors".into(),
             license: "GPL-3.0-or-later".into(),
@@ -1294,12 +1294,12 @@ mod tests {
         let m = Measure(&atlas.font);
         let mut screen =
             ModsScreen::new(427, 240, false, &mods(&[installed("zoom", "Zoom", None)]));
-        assert_eq!(names(&screen), ["Horizon", "Minecraft", "Zoom"]);
+        assert_eq!(names(&screen), ["Fusion", "Minecraft", "Zoom"]);
         // The sort button reverses the order.
         let (action, sound) =
             screen.click(&m, centre(screen.geo().sort).0, centre(screen.geo().sort).1);
         assert_eq!((action, sound), (Action::None, true));
-        assert_eq!(names(&screen), ["Zoom", "Minecraft", "Horizon"]);
+        assert_eq!(names(&screen), ["Zoom", "Minecraft", "Fusion"]);
         // The search keeps the names that contain it, in any case.
         let (x, y) = centre(screen.geo().search);
         screen.click(&m, x, y);
@@ -1557,7 +1557,7 @@ mod tests {
             .collect();
         let mut screen = ModsScreen::new(427, 240, false, &mods(&list));
         screen.step(1);
-        assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Horizon"));
+        assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Fusion"));
         for _ in 0..21 {
             screen.step(1);
         }
@@ -1566,7 +1566,7 @@ mod tests {
         screen.step(1);
         assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 19"));
         screen.step(-30);
-        assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Horizon"));
+        assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Fusion"));
         assert_eq!(screen.list.amount, 0.0);
     }
 
@@ -1603,7 +1603,7 @@ mod tests {
         // Six 28 px rows have their middle in the 169 px the list shows at this size.
         let rows = drawn_rows(&screen, &m, 1);
         let first_six = [
-            "Horizon",
+            "Fusion",
             "Minecraft",
             "Mod 00",
             "Mod 01",
@@ -1656,7 +1656,7 @@ mod tests {
         let m = Measure(&atlas.font);
         let screen = ModsScreen::new(427, 240, false, &ModList::default());
         let rows = drawn_rows(&screen, &m, 1);
-        assert_eq!(row_names(&rows), ["Horizon", "Minecraft"]);
+        assert_eq!(row_names(&rows), ["Fusion", "Minecraft"]);
         assert!(crate::widgets::last_scroll_areas().is_empty());
     }
 
