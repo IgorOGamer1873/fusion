@@ -7,16 +7,25 @@ A trial build of all 289 native mods in the registry against 26.4.1 failed on th
 is the number of mods that hit it.
 
 Each change below also has a note in the game's `crates/horizon-mod-vocab/changes/` folder, and
-`cargo horizon-mod update` prints what moving the pin breaks in your own mod, line by line.
+`cargo horizon-mod update --horizon <commit>` prints what moving the pin breaks in your own mod, line by line, and
+then moves the pin.
+
+A mod with a `[[native.bridge]]`, `[[native.module]]` or `[[native.state]]` table is made for exactly one build.
+`update` prints no changes for it and `fits` says it doesn't apply (exit status 2). Compare the builds with
+`cargo horizon-mod sdk diff <old> <new>`, reread the game code your tables name, and build through the launcher.
 
 ## Checklist
 
-1. In the manifest's `[native]` table, set `game = "26.4.1"` and set `horizon` and `mixins` to the commits of the
-   build you target ([The `[native]` table](../../concepts/native-route.md#the-native-table)).
-2. Run `cargo horizon-mod fits --build <commit>` ([Checking a mod against a build](14-checking-a-mod-against-a-build.md)).
-   It is conservative: a mod it says does not fit may still compile, but is left out of the launcher's build
-   until you publish a version with the new pin.
-3. Fix the errors below, then rebuild with `cargo horizon-mod build`.
+1. Before you change the pin, run `cargo horizon-mod fits --build <commit>` ([Checking a mod against a build](14-checking-a-mod-against-a-build.md)).
+   Once the manifest names the new build, `fits` has nothing left to compare. It is conservative: a mod it says
+   does not fit may still compile, but is left out of the launcher's build until you publish a version with the
+   new pin.
+2. Move the pin: set `game = "26.4.1"` and set `horizon` and `mixins` to the commits of the build you target
+   ([The `[native]` table](../../concepts/native-route.md#the-native-table)), or run
+   `cargo horizon-mod update --horizon <commit>` to see what breaks while it moves the pin.
+3. Fix the errors below, then rebuild with `cargo horizon-mod build`. A mod with a `[[native.mixin]]` row cannot
+   be built that way: use the launcher's **Build** or `horizon-launcher native-build path/to/mod --trust-native-code`
+   ([Building](../../concepts/native-route.md#building)).
 
 A mod that hits none of these only needs step 1 and a rebuild.
 
@@ -45,8 +54,9 @@ ModEnergyBuffer {
     capacity, max_insert, max_extract, insert_faces, extract_faces,
     facing: None,
 }
-// or, so the next added field does not break the build again:
-ModContainer { faces, ..Default::default() }
+// A ModContainer literal keeps its fields and adds the new one the same way. `..Default::default()` fills
+// only the fields you leave out, so it is for a field you added, never a replacement for slots or menu:
+ModContainer { slots, faces, inputs, outputs, menu, ..Default::default() }
 ```
 
 `ModFluidTanks` also gained `facing` and `filters`. It is `#[non_exhaustive]`, so a mod already builds it from
@@ -211,9 +221,15 @@ fn living_breathe(&self, host: &mut dyn ServerHost, event: &mut LivingBreatheEve
     let entity = event.entity.entity();
     let air = entity.air_supply(host);
     let max_air = entity.max_air_supply(host);
-    // `event.entity.id()` is the old numeric `entity`.
+    // `event.entity.id()` is the old numeric `entity`. The old `kind` string is the entity's type key:
+    let is_zombie = host
+        .entity_kind(event.entity.entity())
+        .is_some_and(|key| host.entity_type_key_id(key) == "minecraft:zombie");
+    if is_zombie {
+        event.can_breathe = true;
+    }
 }
 ```
 
-`can_breathe`, `consume` and `refill` are still set on the event. A named injection asks for
-`hook_version = 3`.
+`can_breathe`, `consume` and `refill` are still set on the event. Implement `living_breathe` in your `Hooks`
+impl as above. A named hook is a `Hooks` method, and the manifest schema rejects a `hook_version` key.
