@@ -136,12 +136,15 @@ impl Game<'_> {
                 }) {
                     Ok(batch) => {
                         let _ = self.finish_player_autosaves(true);
+                        self.note_stopping(state.lists.lock().unwrap().stop);
                         let host = self.lan.as_ref().expect("server host is present");
                         let prepared = batch.prepare(&host.hub, &self.adv.tree, |conn| {
                             host.play.get(&conn).map(|p| &p.stats)
                         });
                         let world = self.world_root.clone();
                         prepared.write(&world, |file| {
+                            // A stop signal or an earlier arrival's login hook stops later members.
+                            self.note_stopping(state.lists.lock().unwrap().stop);
                             file.finish(
                                 |uuid, id, name| {
                                     let host = self.lan.as_mut().expect("server host is present");

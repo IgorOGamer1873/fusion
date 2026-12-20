@@ -77,29 +77,38 @@ impl Batch {
     ) -> Prepared {
         let mut jobs = Vec::new();
         let mut replies = Vec::with_capacity(self.0.len());
+        let stopping = hub.transfers.as_ref().is_some_and(|t| t.stopping);
         for confirmation in self.0 {
             let Confirmation { uuid, id, .. } = confirmation;
             let (send, receive) = mpsc::channel();
-            let name = match hub.imported_arrival(uuid, id) {
-                Ok(i) => {
-                    let guest = &hub.guests[i];
-                    let tag =
-                        maybe_disk_codec(hub.provenance_on(), || playerdata::player_tag(guest));
-                    let progress = (!tree.list.is_empty())
-                        .then(|| Progress::capture(tree, guest, statistics(guest.conn)));
-                    jobs.push((
-                        Snapshot {
-                            uuid,
-                            tag,
-                            progress,
-                        },
-                        send,
-                    ));
-                    Some(guest.name.clone())
-                }
-                Err(error) => {
-                    let _ = send.send(Err(error.to_owned()));
-                    None
+            let name = if stopping {
+                let _ = send.send(Err(arrivals::STOPPING.to_owned()));
+                hub.guests
+                    .iter()
+                    .find(|g| g.uuid == uuid)
+                    .map(|g| g.name.clone())
+            } else {
+                match hub.imported_arrival(uuid, id) {
+                    Ok(i) => {
+                        let guest = &hub.guests[i];
+                        let tag =
+                            maybe_disk_codec(hub.provenance_on(), || playerdata::player_tag(guest));
+                        let progress = (!tree.list.is_empty())
+                            .then(|| Progress::capture(tree, guest, statistics(guest.conn)));
+                        jobs.push((
+                            Snapshot {
+                                uuid,
+                                tag,
+                                progress,
+                            },
+                            send,
+                        ));
+                        Some(guest.name.clone())
+                    }
+                    Err(error) => {
+                        let _ = send.send(Err(error.to_owned()));
+                        None
+                    }
                 }
             };
             replies.push((confirmation, name, receive));
