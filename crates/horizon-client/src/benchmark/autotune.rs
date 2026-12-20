@@ -47,6 +47,10 @@ pub(super) fn build_world(
     control.call(&format!("open {WORLD} {SEED} creative"))?;
     mark_world(&setup.game_dir)?;
     let begun = Instant::now();
+    // The player spawns once the world opens; teleporting before that has no one to move.
+    poll(control, super::LOAD_LIMIT, |status| {
+        !status["player"]["position"].is_null() && status["screen"] != "title"
+    })?;
     let need = view_chunks(u64::from(radius)).max(1) as f64;
     let (_, start, end, pitch) = SCENES[1];
     let progress = setup.game_dir.join(WORLD_PROGRESS_FILE);
