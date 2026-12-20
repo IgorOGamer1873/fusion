@@ -2234,7 +2234,10 @@ impl<S: Screen> Shell<S> {
         }
         let mut placed = self.placed(view);
         placed.find(|&(row, ry)| {
-            let [rx, ry, rw, rh] = row_rect(row, cols, ry);
+            // Find an ordinary binding's reset button with the row that owns it.
+            let [rx, ry, rw, rh] = row
+                .slot
+                .map_or_else(|| cols.row(ry), |slot| cols.slot(ry, slot));
             ui::hovered((x, y), rx, ry, rw, rh)
         })
     }
