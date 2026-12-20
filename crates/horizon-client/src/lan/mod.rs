@@ -1297,7 +1297,12 @@ impl Shared {
     }
     /// The lines `uuid` asked not to be sent, as [`SystemLine::bit`]s.
     pub fn hidden_lines_of(&self, uuid: u128) -> u8 {
-        self.hidden_lines.lock().unwrap().get(&uuid).copied().unwrap_or(0)
+        self.hidden_lines
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .copied()
+            .unwrap_or(0)
     }
     /// Sets the lines `uuid` is not sent (0: all of them).
     pub fn set_hidden_lines(&self, uuid: u128, mask: u8) {

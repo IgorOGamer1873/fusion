@@ -763,7 +763,11 @@ impl Hub {
                 target: None,
             };
             self.send_disguised(i, literal(text), out);
-            if self.lan.shared.hides_line(e.uuid, crate::lan::SystemLine::Whisper) {
+            if self
+                .lan
+                .shared
+                .hides_line(e.uuid, crate::lan::SystemLine::Whisper)
+            {
                 continue;
             }
             e.sender.send(
