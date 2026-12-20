@@ -1920,6 +1920,69 @@ impl Game<'_> {
             return;
         }
         let c = self.crystals.remove(index);
+        if self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
+            let cpos = [c.position.x, c.position.y, c.position.z];
+            let focus = [
+                cpos[0].floor() as i32,
+                cpos[1].floor() as i32,
+                cpos[2].floor() as i32,
+            ];
+            let actor_conn = match by {
+                Some(FightWho::Guest(conn)) => Some(conn),
+                _ => None,
+            };
+            if let Some(host) = self.lan.as_mut() {
+                let (actor_uuid, actor_entity, actor_part) = actor_conn
+                    .and_then(|conn| host.hub.guest(conn))
+                    .map(|g| {
+                        (
+                            Some(g.uuid),
+                            Some(g.entity_id),
+                            Some(horizon_client::lan::prediction::window::Participant {
+                                uuid: g.uuid,
+                                name: g.name.clone(),
+                                entity_id: g.entity_id,
+                            }),
+                        )
+                    })
+                    .unwrap_or((None, None, None));
+                let dim = host.hub.config.dimension.clone();
+                let targets: Vec<u32> = host
+                    .hub
+                    .guests
+                    .iter()
+                    .filter(|g| {
+                        Some(g.conn) == actor_conn
+                            || (g.placed && !g.spectator() && g.dimension == dim && {
+                                let dx = g.position[0] - cpos[0];
+                                let dy = g.position[1] - cpos[1];
+                                let dz = g.position[2] - cpos[2];
+                                dx * dx + dy * dy + dz * dz <= 24.0 * 24.0
+                            })
+                    })
+                    .map(|g| g.conn)
+                    .collect();
+                for conn in targets {
+                    let other = if Some(conn) == actor_conn {
+                        None
+                    } else {
+                        actor_part.clone()
+                    };
+                    host.hub.record_combat_event(
+                        conn,
+                        horizon_client::lan::prediction::window::CombatEventKind::CrystalDetonate {
+                            crystal_id: c.id,
+                            pos: cpos,
+                            direct_blast: damage == CrystalDamage::Direct,
+                            actor_uuid,
+                            actor_entity,
+                        },
+                        Some(focus),
+                        other,
+                    );
+                }
+            }
+        }
         let has_fight = self.dimension_type().has_ender_dragon_fight;
         // Read before the blast, which can take other respawn crystals.
         let respawn_crystal =
@@ -4787,10 +4850,11 @@ impl Game<'_> {
         // EndCrystal's constructor takes an id from the entity counter, so
         // the crystal is an entity a command can name (`@e[type=end_crystal]`).
         self.next_entity += 1;
+        let crystal_id = self.next_entity;
         self.crystals.push(Crystal {
             attachment_lifetime: Default::default(),
             join: Default::default(),
-            id: self.next_entity,
+            id: crystal_id,
             position: at,
             show_bottom: false,
             time,
@@ -4801,6 +4865,61 @@ impl Game<'_> {
             motion: Vec3::ZERO,
             rotation: [0.0, 0.0],
         });
+        if self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
+            let cpos = [at.x, at.y, at.z];
+            let placer_conn = self.lan_acting;
+            if let Some(host) = self.lan.as_mut() {
+                let (placer_uuid, placer_entity, placer_part) = placer_conn
+                    .and_then(|conn| host.hub.guest(conn))
+                    .map(|g| {
+                        (
+                            Some(g.uuid),
+                            Some(g.entity_id),
+                            Some(horizon_client::lan::prediction::window::Participant {
+                                uuid: g.uuid,
+                                name: g.name.clone(),
+                                entity_id: g.entity_id,
+                            }),
+                        )
+                    })
+                    .unwrap_or((None, None, None));
+                let dim = host.hub.config.dimension.clone();
+                let targets: Vec<u32> = host
+                    .hub
+                    .guests
+                    .iter()
+                    .filter(|g| {
+                        Some(g.conn) == placer_conn
+                            || (g.placed && !g.spectator() && g.dimension == dim && {
+                                let dx = g.position[0] - cpos[0];
+                                let dy = g.position[1] - cpos[1];
+                                let dz = g.position[2] - cpos[2];
+                                dx * dx + dy * dy + dz * dz <= 24.0 * 24.0
+                            })
+                    })
+                    .map(|g| g.conn)
+                    .collect();
+                for conn in targets {
+                    let other = if Some(conn) == placer_conn {
+                        None
+                    } else {
+                        placer_part.clone()
+                    };
+                    host.hub.record_combat_event(
+                        conn,
+                        horizon_client::lan::prediction::window::CombatEventKind::CrystalPlace {
+                            crystal_id,
+                            pos: cpos,
+                            support: hit.pos,
+                            placer_uuid,
+                            placer_entity,
+                        },
+                        Some(hit.pos),
+                        other,
+                    );
+                }
+            }
+        }
         // EndCrystalItem.useOn: ENTITY_PLACE at the block above, by the player.
         self.post_block_game_event("minecraft:entity_place", above, self.sculk_actor(), None);
         self.world.mark_dirty((above[0] >> 4, above[2] >> 4));

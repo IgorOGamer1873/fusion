@@ -5842,6 +5842,8 @@ impl Hub {
                 g.sent_health = Some(health);
             }
         });
+        let conn = self.guests[i].conn;
+        self.record_guest_vitals(conn);
         let xp = {
             let g = &self.guests[i];
             (g.xp_progress, g.xp_level, g.xp_total)
