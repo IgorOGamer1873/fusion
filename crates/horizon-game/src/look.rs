@@ -11,7 +11,14 @@ use horizon_theme as theme;
 /// vanilla's own surfaces (`docs/ui-kit.md`, "Its look").
 const STYLE_VAR: &str = "HORIZON_MENU_STYLE";
 
-/// Give the engine Horizon's menu look; call it once, before the first window opens.
+/// Fusion's warm accent over Horizon's dark menus: marks and ticks, then a button's face (dark
+/// enough for white text) and its hover, and the edge of what is lit.
+const FUSION: u32 = 0xff8a5b;
+const FUSION_FACE: u32 = 0xb8431a;
+const FUSION_FACE_HOVER: u32 = 0xc94f24;
+const FUSION_EDGE: u32 = 0xffb08f;
+
+/// Give the engine the menus' look; call it once, before the first window opens.
 pub(crate) fn give_menus() {
     if std::env::var(STYLE_VAR).is_ok_and(|v| v.eq_ignore_ascii_case("vanilla")) {
         return;
@@ -24,10 +31,9 @@ pub(crate) fn give_menus() {
             ink_soft: blocks.ink_soft,
             muted: blocks.muted,
             outline: blocks.outline,
-            accent: blocks.accent,
-            face: blocks.face,
-            // The face's hover, lighter than `face`: the settings screen's own shade.
-            face_hover: 0x6a50e6,
+            accent: FUSION,
+            face: FUSION_FACE,
+            face_hover: FUSION_FACE_HOVER,
             success: blocks.success,
             warn: blocks.warn,
             danger: blocks.danger,
@@ -38,10 +44,10 @@ pub(crate) fn give_menus() {
             ink: dark.ink,
             ink_soft: dark.ink_soft,
             rule: dark.rule,
-            accent: dark.accent,
+            accent: FUSION,
             on_accent: dark.on_accent,
-            lit: theme::night::NIGHT.accent,
-            lit_edge: theme::night::NIGHT.accent_hi,
+            lit: FUSION,
+            lit_edge: FUSION_EDGE,
         },
         sizes: Sizes {
             caption: theme::CAPTION.px,

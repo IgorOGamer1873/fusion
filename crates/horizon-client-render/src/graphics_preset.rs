@@ -225,9 +225,29 @@ pub fn detect_hardware_tier(info: &wgpu::AdapterInfo, ram_bytes: Option<u64>) ->
     }
 }
 
-/// Applies first-launch defaults for `tier`. `Medium` and `High` keep the
-/// existing `Settings::default()` untouched.
+/// What Fusion turns on for a first start on any machine: optimizations that leave the picture as
+/// it is, and conveniences vanilla has no equivalent of. Each has its switch in the settings.
+fn fusion_defaults(s: &mut Settings) {
+    let g = &mut s.horizon;
+    g.gpu_culling = GpuCullingMode::Auto;
+    g.entity_culling = EntityCullingMode::Asynchronous;
+    g.particle_culling = ParticleCullingMode::Asynchronous;
+    g.cache_shulker_boxes = true;
+    g.cache_signs = true;
+    g.cache_decorated_pots = true;
+    g.cache_bells = true;
+    g.cache_chests = true;
+    g.cache_banners = true;
+    g.cache_copper_golem_statues = true;
+    s.extras.auto_reconnect = true;
+    s.extras.ui_sound_reserve = true;
+    s.extras.chat_animation = true;
+}
+
+/// Applies first-launch defaults for `tier`. `Medium` and `High` keep vanilla's picture settings
+/// and add what [`fusion_defaults`] names, and dynamic lights.
 pub fn apply_first_launch_tier(tier: HardwareTier, s: &mut Settings) {
+    fusion_defaults(s);
     match tier {
         HardwareTier::UltraLowLegacyGl => {
             apply_preset(Preset::FullPerformance, s);
@@ -237,7 +257,7 @@ pub fn apply_first_launch_tier(tier: HardwareTier, s: &mut Settings) {
         HardwareTier::Low => {
             apply_preset(Preset::Performance, s);
         }
-        HardwareTier::Medium | HardwareTier::High => {}
+        HardwareTier::Medium | HardwareTier::High => s.extras.dynamic_lights = true,
     }
 }
 

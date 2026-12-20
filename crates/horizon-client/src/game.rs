@@ -12681,6 +12681,9 @@ pub(crate) fn run_with(
     if options.execution_role.is_client() {
         if !Game::options_path().exists() {
             FIRST_LAUNCH.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(code) = horizon_client_core::fusion_text::system_language() {
+                early_settings.language = code;
+            }
         }
         if unclean_start_recovery(&mut early_settings) {
             log::warn!(

@@ -233,7 +233,7 @@ fn submit_report(url: &str, bearer: &str, body: &str) -> Result<(), String> {
         ureq::AgentBuilder::new()
             .redirects(0)
             .timeout(Duration::from_secs(15))
-            .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+            .user_agent(&format!("Fusion/{}", horizon_core::release::VERSION))
             .build()
     });
     match AGENT

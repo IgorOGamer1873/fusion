@@ -1,0 +1,29 @@
+[package]
+name = "fusion"
+version = "0.1.0"
+edition.workspace = true
+license = "GPL-3.0-or-later"
+rust-version.workspace = true
+publish = false
+description = "Fusion: the game built on Horizon's platform, with its own parts and none of Horizon's online services"
+
+[[bin]]
+name = "fusion"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+horizon-game = { path = "../horizon-game" }
+horizon-platform = { path = "../horizon-platform" }
+horizon-friends = { path = "../horizon-friends", features = ["game"] }
+horizon-name-tag = { path = "../horizon-name-tag" }
+horizon-pregen = { path = "../horizon-pregen" }
+horizon-inventory = { path = "../../extras/mods/inventory" }
+fusion-mod-zoom = { path = "../../extras/mods/zoom" }
+fusion-mod-fps-overlay = { path = "../../extras/mods/fps-overlay" }
+fusion-mod-coords-hud = { path = "../../extras/mods/coords-hud" }
+fusion-mod-keystrokes = { path = "../../extras/mods/keystrokes" }
+log = "0.4"
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "fusion-mod-fps-overlay"
+version = "3.0.3"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Horizon's official fps_overlay mod, built into Fusion (horizon-rust/horizon-mods 7becf57, MIT)"
+
+[dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../../crates/horizon-mod-api" }
+
+[dev-dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../../crates/horizon-mod-api", features = ["testing"] }
+
+[lints]
+workspace = true

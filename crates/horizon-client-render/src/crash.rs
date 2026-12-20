@@ -126,12 +126,12 @@ struct ReportType {
     comments: &'static [&'static str],
 }
 const CRASH: ReportType = ReportType {
-    header: "Horizon Crash Report",
+    header: "Fusion Crash Report",
     comments: COMMENTS,
 };
 /// `ReportType.NETWORK_PROTOCOL_ERROR`, a disconnect's report.
 const NETWORK_PROTOCOL_ERROR: ReportType = ReportType {
-    header: "Horizon Network Protocol Error Report",
+    header: "Fusion Network Protocol Error Report",
     comments: NETWORK_COMMENTS,
 };
 
@@ -435,7 +435,7 @@ fn memory() -> String {
 /// server renders nothing: it leaves out the render settings it read from options.txt.
 pub fn system_details(side: &str) -> Vec<(String, String)> {
     let mut out = vec![
-        ("Horizon Version".to_owned(), version()),
+        ("Fusion Version".to_owned(), version()),
         (
             "Minecraft Version".to_owned(),
             horizon_core::VANILLA_VERSION.to_owned(),
@@ -1443,7 +1443,7 @@ mod tests {
             thread: "Render thread".into(),
             side: "client",
             details: vec![
-                ("Horizon Version".into(), "0.1.0".into()),
+                ("Fusion Version".into(), "0.1.0".into()),
                 ("Minecraft Version".into(), "26.3".into()),
                 ("Graphics".into(), "Test GPU (Vulkan), driver 1.0".into()),
             ],

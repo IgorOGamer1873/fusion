@@ -1,0 +1,12 @@
+id = "fps_overlay"
+name = "FPS Counter"
+version = "3.0.3"
+description = "Frames per second in a corner of the screen, with the slowest frame and the 1% low if you like."
+authors = ["Horizon"]
+license = "MIT"
+homepage = "https://github.com/horizon-rust/horizon-mods/tree/main/native/fps-overlay"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+builtin = true
+default_enabled = false

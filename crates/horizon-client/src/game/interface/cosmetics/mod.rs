@@ -329,7 +329,8 @@ fn body_top(
 /// feature's gate for all three (docs/forking.md), then `horizon_cosmetics::enabled()`. The game
 /// asks this, never `horizon_cosmetics::enabled()` itself.
 pub(super) fn enabled() -> bool {
-    cfg!(feature = "horizon-extras") && horizon_cosmetics::enabled()
+    // Fusion: the cosmetics service is Horizon's own, so this build never asks it.
+    false
 }
 
 /// What the cosmetics' hooks keep for one splitscreen player (`horizon_hooks::seat`): the

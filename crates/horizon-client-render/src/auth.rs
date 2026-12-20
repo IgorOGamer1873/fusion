@@ -290,7 +290,7 @@ pub fn discovery_url() -> String {
 pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+        .user_agent(&format!("Fusion/{}", horizon_core::release::VERSION))
         .build()
 }
 

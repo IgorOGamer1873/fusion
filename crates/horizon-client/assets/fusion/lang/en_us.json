@@ -1,0 +1,6 @@
+{
+  "horizon.multiplayer.not_signed_in": "This server is in online mode. Start Fusion signed in with your Microsoft account to join it.",
+  "horizon.realms.not_signed_in": "Start Fusion signed in with your Microsoft account to play on Realms.",
+  "horizon.mods.screen.horizon.description": "Fusion is a version of Horizon, the Rust reimplementation of Minecraft: Java Edition, with its own defaults and built-in mods and none of Horizon's online services. Mods in the horizon-mods folder run in a sandbox. Not affiliated with Horizon, Mojang or Microsoft.",
+  "horizon.pages.extras.tooltip": "Optional additions to vanilla. Fusion turns a few of them on at its first start; each has its switch here."
+}

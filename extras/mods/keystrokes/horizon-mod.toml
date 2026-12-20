@@ -1,0 +1,12 @@
+id = "keystrokes"
+name = "Keystrokes"
+version = "3.0.2"
+description = "Your movement keys, mouse buttons and space bar in a corner, lit while held, with clicks per second."
+authors = ["Horizon"]
+license = "MIT"
+homepage = "https://github.com/horizon-rust/horizon-mods/tree/main/native/keystrokes"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+builtin = true
+default_enabled = false

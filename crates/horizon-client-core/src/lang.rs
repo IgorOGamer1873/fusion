@@ -624,12 +624,21 @@ impl Language {
         for c in codes {
             for namespace in &namespaces {
                 for (i, source) in sources.iter().enumerate() {
-                    if let Some(bytes) = source.read(&format!("assets/{namespace}/lang/{c}.json")) {
-                        read_lang_file(&bytes, &mut map);
-                    }
-                    // The crates' text right after the engine's own (`Bundled`, the first source).
+                    // The crates' text right after the engine's own (`Bundled`, the first source),
+                    // all of it under this build's name.
                     if i == 0 && namespace == "horizon" {
-                        read_crate_files(crate_files, c, &mut map);
+                        let mut own = HashMap::new();
+                        if let Some(bytes) = source.read(&format!("assets/horizon/lang/{c}.json")) {
+                            read_lang_file(&bytes, &mut own);
+                        }
+                        read_crate_files(crate_files, c, &mut own);
+                        crate::fusion_text::rebrand(&mut own);
+                        crate::fusion_text::read_own(c, &mut own);
+                        map.extend(own);
+                    } else if let Some(bytes) =
+                        source.read(&format!("assets/{namespace}/lang/{c}.json"))
+                    {
+                        read_lang_file(&bytes, &mut map);
                     }
                 }
             }

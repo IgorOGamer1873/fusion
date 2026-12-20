@@ -1,6 +1,9 @@
 //! Which Horizon release this build is (docs/versioning.md). Not Minecraft's version: that is
 //! [`crate::version`], generated from the game's own files.
 
+/// The game's name where players read it.
+pub const NAME: &str = "Fusion";
+
 /// The release's version (`0.2.3`, no `v`): release.yml builds every release with `HORIZON_VERSION`
 /// set from its tag, so there are no version-bump commits. None for a build from source.
 pub const RELEASE: Option<&str> = match option_env!("HORIZON_VERSION") {

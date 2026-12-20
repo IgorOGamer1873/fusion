@@ -1877,6 +1877,51 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
 
 [[package]]
+name = "fusion"
+version = "0.1.0"
+dependencies = [
+ "fusion-mod-coords-hud",
+ "fusion-mod-fps-overlay",
+ "fusion-mod-keystrokes",
+ "fusion-mod-zoom",
+ "horizon-friends",
+ "horizon-game",
+ "horizon-inventory",
+ "horizon-name-tag",
+ "horizon-platform",
+ "horizon-pregen",
+ "log",
+]
+
+[[package]]
+name = "fusion-mod-coords-hud"
+version = "3.0.1"
+dependencies = [
+ "horizon-mod-api",
+]
+
+[[package]]
+name = "fusion-mod-fps-overlay"
+version = "3.0.3"
+dependencies = [
+ "horizon-mod-api",
+]
+
+[[package]]
+name = "fusion-mod-keystrokes"
+version = "3.0.2"
+dependencies = [
+ "horizon-mod-api",
+]
+
+[[package]]
+name = "fusion-mod-zoom"
+version = "3.0.4"
+dependencies = [
+ "horizon-mod-api",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

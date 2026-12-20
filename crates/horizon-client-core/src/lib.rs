@@ -11,6 +11,7 @@ pub mod bossbar;
 pub mod component;
 pub mod component_codec;
 pub mod fastutil_order;
+pub mod fusion_text;
 pub mod gamerules;
 pub mod identifier;
 pub mod key_display;
