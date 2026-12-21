@@ -8,7 +8,9 @@
 //! a slow mod shows its last frame (or its tooltip a frame later) instead of slowing the game. Tooltip answers are kept. The module only sees the 13 WASI calls
 //! TeaVM's C runtime uses (no files, no arguments; what it prints goes to Fusion's log).
 //!
-//! Only on when `FUSION_JAVA_MOD` names a translated module.
+//! Two modes, the same events: `FUSION_JAVA_MOD` names a translated module (translated ahead, runs in wasmtime);
+//! `FUSION_JAVA_JVM` names the command Igor's Box wrote for a real Java machine ("in real time", see [`start_jvm`]).
+//! With neither the bridge stays off.
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -343,6 +345,126 @@ fn start(path: &str) -> wasmtime::Result<Arc<Shared>> {
     Ok(shared)
 }
 
+/// The "in real time" mode: a real Java machine (the command of `args`, one argument per line, as Igor's Box writes it)
+/// runs the real Fabric Loader + Mixin with the facade and answers the same events through a Unix socket: Fusion sends
+/// an event (kind u8, text u16+UTF-8, four i32 big-endian); the Java side answers with 'D' draw (x, y, colour, text),
+/// 'P' tooltip piece (colour, text), 'L' end of a tooltip line and 'E' event done.
+#[cfg(unix)]
+fn start_jvm(args: &str) -> std::io::Result<Arc<Shared>> {
+    use std::io::{BufRead, BufReader, Error};
+    use std::os::unix::net::UnixListener;
+    let text = std::fs::read_to_string(args)?;
+    let argv: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    let (java, rest) = argv.split_first().ok_or_else(|| Error::other("empty command"))?;
+    let socket = std::env::temp_dir().join(format!("fusion-java-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket)?;
+    let lang = std::env::var("FUSION_JAVA_LANG").unwrap_or_else(|_| "en_us".into());
+    let mut child = std::process::Command::new(java)
+        .arg(format!("-Dfusion.socket={}", socket.display()))
+        .arg(format!("-Dfusion.lang={lang}"))
+        .args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|e| Box::new(e) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                log::info!("[java_bridge/jvm] {line}");
+            }
+        });
+    }
+    let shared = Arc::new(Shared::default());
+    let ended = shared.clone();
+    std::thread::Builder::new().name("java-bridge-jvm".into()).spawn(move || {
+        let result = (|| {
+            listener.set_nonblocking(true)?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline => {
+                        if let Ok(Some(status)) = child.try_wait() {
+                            return Err(Error::other(format!("the Java machine ended before connecting ({status})")));
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
+            let _ = std::fs::remove_file(&socket);
+            stream.set_nonblocking(false)?;
+            log::info!("[java_bridge] the Java machine is connected");
+            pump(&ended, stream)
+        })();
+        if let Err(e) = result {
+            log::warn!("[java_bridge] the Java machine stopped: {e}");
+        }
+        ended.stop();
+        let _ = child.kill();
+        let _ = child.wait();
+    })?;
+    Ok(shared)
+}
+
+/// Hands each event to the Java machine and its answer back, until either side stops.
+#[cfg(unix)]
+fn pump(shared: &Shared, stream: std::os::unix::net::UnixStream) -> std::io::Result<()> {
+    use std::io::{BufReader, BufWriter, Error, Read, Write};
+    let mut w = BufWriter::new(stream.try_clone()?);
+    let mut r = BufReader::new(stream);
+    fn int(r: &mut impl Read) -> std::io::Result<i32> {
+        let mut b = [0; 4];
+        r.read_exact(&mut b)?;
+        Ok(i32::from_be_bytes(b))
+    }
+    fn text(r: &mut impl Read) -> std::io::Result<String> {
+        let mut n = [0; 2];
+        r.read_exact(&mut n)?;
+        let mut b = vec![0; usize::from(u16::from_be_bytes(n))];
+        r.read_exact(&mut b)?;
+        Ok(String::from_utf8_lossy(&b).into_owned())
+    }
+    loop {
+        let kind = shared.next_event();
+        let (name, ints) = shared.with_current(|e| (e.text().to_owned(), [0, 1, 2, 3].map(|i| e.int(i))), (String::new(), [0; 4]));
+        let name = &name.as_bytes()[..name.len().min(u16::MAX as usize)];
+        w.write_all(&[kind as u8])?;
+        w.write_all(&(name.len() as u16).to_be_bytes())?;
+        w.write_all(name)?;
+        for i in ints {
+            w.write_all(&i.to_be_bytes())?;
+        }
+        w.flush()?;
+        if kind == 0 {
+            return Ok(());
+        }
+        loop {
+            let mut tag = [0; 1];
+            r.read_exact(&mut tag)?;
+            match tag[0] {
+                b'E' => {
+                    shared.event_done();
+                    break;
+                }
+                b'D' => {
+                    let (x, y, color) = (int(&mut r)?, int(&mut r)?, int(&mut r)?);
+                    let t = text(&mut r)?;
+                    shared.draw(Line { text: t, at: [x as f32, y as f32], argb: argb(color) });
+                }
+                b'P' => {
+                    let color = int(&mut r)?;
+                    let t = text(&mut r)?;
+                    shared.tooltip_piece(Piece { text: t, color });
+                }
+                b'L' => shared.tooltip_line_end(),
+                other => return Err(Error::other(format!("unknown answer {other}"))),
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct JavaBridge {
     running: OnceLock<Option<Arc<Shared>>>,
@@ -353,8 +475,15 @@ impl JavaBridge {
     fn shared(&self) -> Option<&Arc<Shared>> {
         self.running
             .get_or_init(|| {
-                let path = std::env::var("FUSION_JAVA_MOD").ok().filter(|p| !p.is_empty())?;
-                start(&path).map_err(|e| log::warn!("[java_bridge] {path}: {e:#}")).ok()
+                let var = |name| std::env::var(name).ok().filter(|p: &String| !p.is_empty());
+                if let Some(path) = var("FUSION_JAVA_MOD") {
+                    return start(&path).map_err(|e| log::warn!("[java_bridge] {path}: {e:#}")).ok();
+                }
+                #[cfg(unix)]
+                if let Some(args) = var("FUSION_JAVA_JVM") {
+                    return start_jvm(&args).map_err(|e| log::warn!("[java_bridge] {args}: {e}")).ok();
+                }
+                None
             })
             .as_ref()
     }
@@ -483,6 +612,60 @@ mod tests {
         assert!(shared.frame(Duration::from_millis(5)).is_empty());
         assert!(shared.tooltip(tip(3), Duration::from_millis(5)).is_none());
         assert!(t.elapsed() < Duration::from_millis(500));
+    }
+
+    /// The socket protocol of the real-time mode, with a fake Java machine on the other end.
+    #[cfg(unix)]
+    #[test]
+    fn the_socket_protocol_carries_events_and_answers() {
+        use std::io::{Read, Write};
+        let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let shared = Arc::new(Shared::default());
+        let pumping = shared.clone();
+        let pump = std::thread::spawn(move || pump(&pumping, ours));
+        let java = std::thread::spawn(move || {
+            let mut events = 0;
+            loop {
+                let mut head = [0; 3];
+                theirs.read_exact(&mut head).unwrap();
+                let mut name = vec![0; usize::from(u16::from_be_bytes([head[1], head[2]]))];
+                theirs.read_exact(&mut name).unwrap();
+                let mut ints = [0; 16];
+                theirs.read_exact(&mut ints).unwrap();
+                if head[0] == 0 {
+                    return events;
+                }
+                events += 1;
+                let mut out = Vec::new();
+                let text = |out: &mut Vec<u8>, t: &str| {
+                    out.extend((t.len() as u16).to_be_bytes());
+                    out.extend(t.as_bytes());
+                };
+                if head[0] == 1 {
+                    out.push(b'D');
+                    for v in [3i32, 4, 0xffcc00] {
+                        out.extend(v.to_be_bytes());
+                    }
+                    text(&mut out, "hud");
+                } else {
+                    let damage = i32::from_be_bytes(ints[0..4].try_into().unwrap());
+                    out.push(b'P');
+                    out.extend((-1i32).to_be_bytes());
+                    text(&mut out, &format!("{} {damage}", String::from_utf8_lossy(&name)));
+                    out.push(b'L');
+                }
+                out.push(b'E');
+                theirs.write_all(&out).unwrap();
+            }
+        });
+        let wait = Duration::from_secs(5);
+        let frame = shared.frame(wait);
+        assert_eq!((frame[0].text.as_str(), frame[0].at, frame[0].argb), ("hud", [3.0, 4.0], 0xFFFF_CC00));
+        let lines = shared.tooltip(tip(42), wait).unwrap();
+        assert_eq!(lines, [vec![Piece { text: "minecraft:diamond_sword 42".into(), color: -1 }]]);
+        shared.stop();
+        assert_eq!(java.join().unwrap(), 2);
+        pump.join().unwrap().unwrap();
     }
 
     #[test]
