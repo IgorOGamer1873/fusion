@@ -85,6 +85,7 @@ pub mod cushion;
 pub mod data_cmd;
 pub mod data_maps_net;
 pub mod datapack_net;
+pub mod fusion_fc;
 pub mod debug_chart;
 pub mod debug_entries;
 pub mod debug_keys;

@@ -2508,6 +2508,25 @@ fn configure(
                 reply(crate::menu_extra_net::answer(&p.data).map_err(Reason::plain)?)?;
                 registries.menu_extra_revision = horizon_protocol::menu_extra::REVISION;
             }
+            // FC: a Fabric server's registry sync (fusion_fc.rs). Only with FUSION_FC=1.
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == crate::fusion_fc::REGISTER
+                    && crate::fusion_fc::answer_register(&p.data).is_some() =>
+            {
+                reply(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                    channel: crate::fusion_fc::REGISTER.into(),
+                    data: crate::fusion_fc::answer_register(&p.data).unwrap_or_default(),
+                }))?;
+            }
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == crate::fusion_fc::SYNC && crate::fusion_fc::enabled() =>
+            {
+                crate::fusion_fc::accept(&p.data, resources.root()).map_err(Reason::plain)?;
+                reply(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                    channel: crate::fusion_fc::SYNC_COMPLETE.into(),
+                    data: Vec::new(),
+                }))?;
+            }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
                 crate::datapack_net::accept_chunk(&p.data).map_err(Reason::plain)?;
             }

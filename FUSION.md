@@ -14,6 +14,7 @@ Fusion is Horizon (`upstream`, read only) plus a thin layer, so that Horizon's u
 | Cosmetics service kept off | `enabled()` in `game/interface/cosmetics/mod.rs` |
 | Names on disk the player sees (settings files, `fusion-mods`, window id) | `tools/fusion-names.py` |
 | `fusion-prepare` (Horizon's `horizon-prepare`, renamed in the package) | `tools/fusion-package.sh` |
+| FC 0.2: Fabric's registry sync on a server running FC Bridge (only with `FUSION_FC=1`; the content mods come from Igor's Box) | `crates/horizon-client/src/fusion_fc.rs`, two arms in `net.rs` |
 
 Rules:
 
