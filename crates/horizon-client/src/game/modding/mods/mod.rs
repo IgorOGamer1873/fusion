@@ -1642,6 +1642,18 @@ fn register_menu_types(
     {
         log::warn!("Horizon: the mods' menu types changed; restart the game to use them");
     }
+    containers::register_mod_menu_screens(menus.iter().filter_map(|m| {
+        let screen = m.screen.as_ref()?;
+        Some((
+            m.id.clone(),
+            containers::ModMenuScreen {
+                width: screen.width,
+                height: screen.height,
+                slots: screen.slots.clone(),
+                inventory: screen.inventory,
+            },
+        ))
+    }));
     containers::register_mod_block_menus(horizon_client::mod_content::block_menus(mods));
     Ok(())
 }

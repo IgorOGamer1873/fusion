@@ -578,8 +578,11 @@ impl Game<'_> {
                 r.builtin
                     .get("minecraft:menu")?
                     .name(p.menu)
+                    .filter(|name| !name.is_empty())
                     .map(str::to_owned)
             })
+            // FC: a Fabric mod's menu, by the name the server synced
+            .or_else(|| horizon_client::fusion_fc::mod_name("minecraft:menu", p.menu))
             .unwrap_or_default();
         let target = self
             .remote

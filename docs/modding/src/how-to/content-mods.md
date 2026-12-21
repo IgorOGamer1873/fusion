@@ -1077,6 +1077,16 @@ mod can decide what a slot takes in code with `menu_slot_rules` ([hook notes](ht
 and how far away the menu stays open with `menu_still_valid` ([hook notes](https://github.com/horizon-rust/horizon/blob/main/crates/horizon-mod-vocab/src/hooks/menu_still_valid.rs)).
 The declaration specifies per-slot rules through `results`; clicks are handled by the server.
 
+A menu no mod screen places can carry its own `screen` in the declaration: the panel's `width` and `height` (176
+and 166 by default), each container slot's top left in `slots` (one `[x, y]` per slot, as `Slot.x`/`Slot.y`) and the
+inventory's first slot in `inventory` (`[8, 84]` by default, the hotbar 58 below). The game draws it with the plain
+panel and slot frames, the title and the inventory label; a mod screen for the menu still wins. FC declares the menus
+of a Fabric server's mods this way.
+
+```json
+{ "slots": 6, "data_slots": 1, "results": [5], "screen": { "slots": [[44, 20], [26, 38], [44, 38], [62, 38], [44, 56], [116, 38]] } }
+```
+
 To animate a lid, listen for `mod_container_viewers` on the server. Open it when `previous` is zero
 and close it when `viewers` reaches zero. The count includes non-spectator players and copper golems.
 Opening and closing change it immediately. While the container is open, a recheck every five ticks

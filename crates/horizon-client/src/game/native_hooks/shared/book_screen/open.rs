@@ -176,7 +176,10 @@ impl Game<'_> {
                 screen
             }
             None => self.blockless_menu_screen(menu),
-        });
+        })
+        // a menu no mod screen places: the screen its declaration describes (FC's menus of
+        // Fabric mods), with the plain panel and slot frames
+        .or_else(|| declared_screen(menu));
         if let Some(screen) = screen {
             let player_equipment =
                 horizon_client::containers::mod_menu_type(menu).is_some_and(|t| t.player_equipment);
@@ -335,4 +338,26 @@ mod tests {
         };
         assert_eq!(positionless.pos(), None);
     }
+}
+
+/// The screen a mod menu's declaration describes (`screen`), when it has one.
+fn declared_screen(menu: &str) -> Option<mod_api::Screen> {
+    let declared = horizon_client::containers::mod_menu_screen(menu)?;
+    Some(mod_api::Screen {
+        width: f32::from(declared.width),
+        height: f32::from(declared.height),
+        slots: declared
+            .slots
+            .iter()
+            .map(|&[x, y]| {
+                Some(mod_api::ScreenSlot {
+                    position: [f32::from(x), f32::from(y)],
+                    no_item_icon: None,
+                })
+            })
+            .collect(),
+        inventory_x: f32::from(declared.inventory[0]),
+        inventory_y: f32::from(declared.inventory[1]),
+        ..Default::default()
+    })
 }

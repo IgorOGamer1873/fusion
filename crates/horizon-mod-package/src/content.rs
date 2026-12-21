@@ -1235,6 +1235,40 @@ pub struct MenuType {
     /// 36 player inventory slots.
     #[serde(default)]
     pub player_equipment: bool,
+    /// a screen made from this declaration, for a menu no mod screen places (`screen`): the
+    /// game draws the plain panel, the slot frames, the title and the inventory label.
+    #[serde(default)]
+    pub screen: Option<MenuScreen>,
+}
+
+/// a declared menu screen: the panel's size, each container slot's top left (`Slot.x`,
+/// `Slot.y`, as many as `slots`) and the player inventory's first row and left column, all in
+/// GUI pixels from the panel's top left, as vanilla's `AbstractContainerScreen` places them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MenuScreen {
+    /// 176 by default, as vanilla's container screens.
+    #[serde(default = "MenuScreen::width")]
+    pub width: u16,
+    /// 166 by default.
+    #[serde(default = "MenuScreen::height")]
+    pub height: u16,
+    pub slots: Vec<[i16; 2]>,
+    /// the inventory's first row's left slot; `[8, 84]` by default (the hotbar is 58 below).
+    #[serde(default = "MenuScreen::inventory")]
+    pub inventory: [i16; 2],
+}
+
+impl MenuScreen {
+    fn width() -> u16 {
+        176
+    }
+    fn height() -> u16 {
+        166
+    }
+    fn inventory() -> [i16; 2] {
+        [8, 84]
+    }
 }
 
 /// a mod menu type's linked slots (`links`): `count` slots from `from` on,
@@ -2187,6 +2221,16 @@ impl Content {
             if !(1..=MAX_MENU_SLOTS).contains(&file.slots) || file.data_slots > MAX_MENU_SLOTS {
                 return Err(format!(
                     "{name}: slots is 1 to {MAX_MENU_SLOTS}, data_slots 0 to {MAX_MENU_SLOTS}"
+                ));
+            }
+            if let Some(screen) = &file.screen
+                && (screen.slots.len() != usize::from(file.slots)
+                    || !(1..=1024).contains(&screen.width)
+                    || !(1..=1024).contains(&screen.height))
+            {
+                return Err(format!(
+                    "{name}: screen has one place per slot ({}) and a size of 1 to 1024",
+                    file.slots
                 ));
             }
             let mut seen = BTreeSet::new();
@@ -3482,6 +3526,25 @@ capabilities = ["registries"]
             e.contains("menu \"ruby:press\" is not one of this mod's menu/ declarations"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn a_menu_declares_its_screen() {
+        let files: &[(&str, &[u8])] = &[(
+            "data/ruby/horizon/menu/box.json",
+            br#"{"slots": 2, "screen": {"slots": [[44, 20], [116, 38]], "height": 170}}"#,
+        )];
+        let content = hmod("menu-screen", MANIFEST_TEXT, files).unwrap();
+        let screen = content.menu_types[0].screen.as_ref().unwrap();
+        assert_eq!((screen.width, screen.height, screen.inventory), (176, 170, [8, 84]));
+        assert_eq!(screen.slots, vec![[44, 20], [116, 38]]);
+        // one place per slot
+        let short: &[(&str, &[u8])] = &[(
+            "data/ruby/horizon/menu/box.json",
+            br#"{"slots": 2, "screen": {"slots": [[44, 20]]}}"#,
+        )];
+        let err = hmod("menu-screen-short", MANIFEST_TEXT, short).unwrap_err();
+        assert!(err.to_string().contains("one place per slot"), "{err}");
     }
 
     #[test]

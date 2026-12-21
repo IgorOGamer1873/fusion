@@ -77,6 +77,7 @@ mod tests {
             crafting: None,
             links: None,
             player_equipment: false,
+            screen: None,
         }
     }
     #[test]

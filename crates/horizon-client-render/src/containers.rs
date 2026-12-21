@@ -132,6 +132,28 @@ pub fn register_mod_menu_types(menus: impl IntoIterator<Item = impl Into<ModMenu
         .is_ok()
 }
 
+/// a declared screen for a mod menu no mod screen places: panel size, the container slots'
+/// top lefts and the inventory's first slot, in GUI pixels (`data/<id>/horizon/menu/`'s `screen`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModMenuScreen {
+    pub width: u16,
+    pub height: u16,
+    pub slots: Vec<[i16; 2]>,
+    pub inventory: [i16; 2],
+}
+
+static MOD_MENU_SCREENS: std::sync::OnceLock<HashMap<String, ModMenuScreen>> = std::sync::OnceLock::new();
+
+/// registers the declared menu screens, once per process as the menu types (false when it already was).
+pub fn register_mod_menu_screens(screens: impl IntoIterator<Item = (String, ModMenuScreen)>) -> bool {
+    MOD_MENU_SCREENS.set(screens.into_iter().collect()).is_ok()
+}
+
+/// the declared screen of the mod menu `id`, if its declaration has one.
+pub fn mod_menu_screen(id: &str) -> Option<&'static ModMenuScreen> {
+    MOD_MENU_SCREENS.get()?.get(id)
+}
+
 /// the content mods' menu types, in registry order.
 pub fn mod_menu_types() -> &'static [ModMenuType] {
     MOD_MENU_TYPES.get().map_or(&[], Vec::as_slice)
