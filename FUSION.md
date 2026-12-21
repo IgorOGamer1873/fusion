@@ -15,6 +15,7 @@ Fusion is Horizon (`upstream`, read only) plus a thin layer, so that Horizon's u
 | Names on disk the player sees (settings files, `fusion-mods`, window id) | `tools/fusion-names.py` |
 | `fusion-prepare` (Horizon's `horizon-prepare`, renamed in the package) | `tools/fusion-package.sh` |
 | FC 0.2: Fabric's registry sync on a server running FC Bridge (only with `FUSION_FC=1`; the content mods come from Igor's Box) | `crates/horizon-client/src/fusion_fc.rs`, two arms in `net.rs` |
+| Java bridge (prototype): Fabric client mods translated to WebAssembly (`FUSION_JAVA_MOD`) or on a real Java machine through a Unix socket (`FUSION_JAVA_JVM`), both prepared by Igor's Box; events = HUD frames and item tooltips | `extras/mods/java-bridge` |
 
 Rules:
 
