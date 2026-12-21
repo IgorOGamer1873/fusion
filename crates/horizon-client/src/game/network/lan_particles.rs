@@ -451,13 +451,20 @@ impl Game<'_> {
         {
             return Some(ParticleOptions::named(name.clone()));
         }
-        let name = self
-            .remote
-            .as_ref()?
+        let remote = self.remote.as_ref()?;
+        let name = match remote
             .builtin
             .get("minecraft:particle_type")?
-            .name(p.id)?
-            .to_owned();
+            .name(p.id)
+            .filter(|name| !name.is_empty())
+        {
+            Some(name) => name.to_owned(),
+            // FC: a mod's particle, drawn from `particles/<path>.json` of the mod's assets
+            None => {
+                let name = horizon_client::fusion_fc::mod_name("minecraft:particle_type", p.id)?;
+                return p.data.is_none().then(|| ParticleOptions::named(name));
+            }
+        };
         let ty = ParticleType::from_name(&name)?;
         Some(match &p.data {
             None => ParticleOptions::simple(ty),

@@ -13,12 +13,18 @@ impl Game<'_> {
     ) -> Option<String> {
         match &sound.1 {
             Some((location, _)) => Some(location.clone()),
-            None => self.remote.as_ref().and_then(|r| {
-                r.builtin
-                    .get("minecraft:sound_event")?
-                    .name(sound.0)
-                    .map(str::to_owned)
-            }),
+            None => self
+                .remote
+                .as_ref()
+                .and_then(|r| {
+                    r.builtin
+                        .get("minecraft:sound_event")?
+                        .name(sound.0)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
+                // FC: a mod's sound, by the name the Fabric server synced
+                .or_else(|| horizon_client::fusion_fc::mod_name("minecraft:sound_event", sound.0)),
         }
     }
     pub(super) fn remote_sound_entity_state_body(

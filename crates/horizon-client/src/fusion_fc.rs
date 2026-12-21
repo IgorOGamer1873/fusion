@@ -185,9 +185,38 @@ pub fn local_ids(root: &std::path::Path) -> Result<std::collections::HashMap<Str
     Ok(out)
 }
 
+/// The mod entries of the last server's sync: registry -> raw id -> name. Only blocks and items
+/// must be in this game's tables; a mod's sound or particle the server sends by raw id is named
+/// from here, so the game can find its file in the mod's assets (`sounds.json`, `particles/`).
+static SYNCED: std::sync::RwLock<Option<std::collections::HashMap<String, std::collections::HashMap<i32, String>>>> =
+    std::sync::RwLock::new(None);
+
+/// The name the FC server gave a mod entry's raw id in `registry`; None for vanilla's or with no FC.
+pub fn mod_name(registry: &str, id: i32) -> Option<String> {
+    let synced = SYNCED.read().unwrap_or_else(|e| e.into_inner());
+    synced.as_ref()?.get(registry)?.get(&id).cloned()
+}
+
+fn keep(ids: &SyncedIds) {
+    let mods = ids
+        .registries
+        .iter()
+        .map(|(registry, entries)| {
+            let named = entries
+                .iter()
+                .filter(|(id, _)| !id.starts_with("minecraft:"))
+                .map(|(id, raw)| (*raw, id.clone()))
+                .collect();
+            (registry.clone(), named)
+        })
+        .collect();
+    *SYNCED.write().unwrap_or_else(|e| e.into_inner()) = Some(mods);
+}
+
 /// The server's `fabric:registry/sync`: read it and check it against this game's ids.
 pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
     let ids = read_sync(data)?;
+    keep(&ids);
     let local = local_ids(root)?;
     let mods: usize = ids.registries.iter().map(|(_, e)| e.iter().filter(|(id, _)| !id.starts_with("minecraft:")).count()).sum();
     let missing = check(&ids, |registry, id| {
@@ -200,7 +229,7 @@ pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
     log::info!("FC: the server's mod blocks and items match this game's ({mods} mod registry entries)");
     if !missing.is_empty() {
         log::warn!(
-            "FC: {} mod entries this game does not have yet (shown wrong or not at all if the server sends them): {}",
+            "FC: {} mod entries this game has no table for (sounds and particles are found by name in the mods' files): {}",
             missing.len(),
             missing.join(", ")
         );
@@ -210,6 +239,22 @@ pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_a_mod_sound_or_particle_by_the_servers_raw_id() {
+        let ids = SyncedIds {
+            registries: vec![
+                ("minecraft:sound_event".into(), vec![("minecraft:ambient.cave".into(), 0), ("fctest:ping".into(), 1800)]),
+                ("minecraft:particle_type".into(), vec![("fctest:spark".into(), 120)]),
+            ],
+        };
+        keep(&ids);
+        assert_eq!(mod_name("minecraft:sound_event", 1800).as_deref(), Some("fctest:ping"));
+        assert_eq!(mod_name("minecraft:particle_type", 120).as_deref(), Some("fctest:spark"));
+        // vanilla's entries are the game's own table's, never named from here
+        assert_eq!(mod_name("minecraft:sound_event", 0), None);
+        assert_eq!(mod_name("minecraft:particle_type", 1800), None);
+    }
+
     use super::*;
 
     fn var(out: &mut Vec<u8>, mut v: u32) {
