@@ -22,6 +22,7 @@ horizon-inventory = { path = "../../extras/mods/inventory" }
 fusion-mod-zoom = { path = "../../extras/mods/zoom" }
 fusion-mod-fps-overlay = { path = "../../extras/mods/fps-overlay" }
 fusion-mod-coords-hud = { path = "../../extras/mods/coords-hud" }
+fusion-mod-java-bridge = { path = "../../extras/mods/java-bridge" }
 fusion-mod-keystrokes = { path = "../../extras/mods/keystrokes" }
 log = "0.4"
 

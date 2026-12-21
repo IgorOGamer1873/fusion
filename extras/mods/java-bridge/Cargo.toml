@@ -1,0 +1,16 @@
+[package]
+name = "fusion-mod-java-bridge"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Fusion's Java bridge (prototype): runs a Fabric client mod translated to WebAssembly and draws what it draws on the HUD"
+
+[dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../../crates/horizon-mod-api" }
+log = "0.4"
+# exceptions (the translated Java's try/catch) need the "gc" feature in wasmtime 50
+wasmtime = { version = "50", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "gc", "gc-drc"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+id = "java_bridge"
+name = "Java bridge"
+version = "0.1.0"
+description = "Prototype: a Fabric client mod translated to WebAssembly by Igor's Box draws on the HUD."
+authors = ["Fusion"]
+license = "GPL-3.0-only"
+homepage = "https://github.com/IgorOGamer1873/fusion"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+builtin = true
+default_enabled = true

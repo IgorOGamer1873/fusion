@@ -77,6 +77,7 @@ pub fn register() {
     builtin!(fusion_mod_fps_overlay);
     builtin!(fusion_mod_coords_hud);
     builtin!(fusion_mod_keystrokes);
+    builtin!(fusion_mod_java_bridge);
     let late = PARTS.into_iter().map(hooks::register);
     let late = late.chain(STORES.into_iter().map(settings::register));
     let late = late.chain(PAGES.into_iter().map(pages::register));
