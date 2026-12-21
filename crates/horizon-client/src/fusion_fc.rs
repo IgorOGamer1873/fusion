@@ -135,31 +135,35 @@ pub fn read_sync(data: &[u8]) -> Result<SyncedIds, String> {
 }
 
 /// Checks that each entry that is not vanilla's has, in this game, the raw id the server gave it.
-/// `local(registry, id)` is this game's raw id for an entry. Registries this game does not number
-/// (`None` for all) are left to the server. Returns the first difference, to tell the player.
-pub fn check(ids: &SyncedIds, local: impl Fn(&str, &str) -> Option<i32>) -> Result<(), String> {
+/// `local(registry, id)` is this game's raw id for an entry (`Some(-1)`: this game numbers the
+/// registry and lacks the entry). Blocks and items must match: chunks and inventories use their
+/// ids all the time. A mod's particles, sounds or entity types this game lacks only matter when
+/// the server sends one, so they are returned to be logged, not refused.
+pub fn check(ids: &SyncedIds, local: impl Fn(&str, &str) -> Option<i32>) -> Result<Vec<String>, String> {
+    let mut missing = Vec::new();
     for (registry, entries) in &ids.registries {
+        let strict = matches!(registry.as_str(), "minecraft:block" | "minecraft:item");
         for (id, raw) in entries {
             if id.starts_with("minecraft:") {
                 continue;
             }
             match local(registry, id) {
                 Some(mine) if mine == *raw => {}
-                Some(mine) => {
+                Some(-1) | None if !strict => missing.push(format!("{registry} {id}")),
+                Some(mine) if mine != -1 => {
                     return Err(format!(
                         "FC: {registry} {id} is {raw} on the server and {mine} here. Start it again from Igor's Box."
                     ));
                 }
-                None if matches!(registry.as_str(), "minecraft:block" | "minecraft:item") => {
+                _ => {
                     return Err(format!(
                         "FC: the server has {id} ({registry}) and this game does not. Start it again from Igor's Box."
                     ));
                 }
-                None => {}
             }
         }
     }
-    Ok(())
+    Ok(missing)
 }
 
 /// This game's raw ids, from the resource root's `registries.json` (vanilla's export, with the
@@ -186,15 +190,21 @@ pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
     let ids = read_sync(data)?;
     let local = local_ids(root)?;
     let mods: usize = ids.registries.iter().map(|(_, e)| e.iter().filter(|(id, _)| !id.starts_with("minecraft:")).count()).sum();
-    check(&ids, |registry, id| {
+    let missing = check(&ids, |registry, id| {
         let entries = local.get(registry)?;
         if entries.is_empty() {
             return None;
         }
         Some(entries.get(id).copied().unwrap_or(-1))
-    })
-    .map_err(|e| e.replace(" is -1 here", " is missing here"))?;
-    log::info!("FC: the server's {mods} mod registry entries match this game's");
+    })?;
+    log::info!("FC: the server's mod blocks and items match this game's ({mods} mod registry entries)");
+    if !missing.is_empty() {
+        log::warn!(
+            "FC: {} mod entries this game does not have yet (shown wrong or not at all if the server sends them): {}",
+            missing.len(),
+            missing.join(", ")
+        );
+    }
     Ok(())
 }
 
@@ -261,13 +271,18 @@ mod tests {
             "fctest:zz_glow_block" => Some(1312),
             _ => None,
         };
-        assert!(check(&ids, ours).is_ok());
+        assert_eq!(check(&ids, ours), Ok(vec![]));
         let swapped = |_: &str, id: &str| match id {
             "fctest:aa_pillar" => Some(1312),
             _ => Some(1311),
         };
         assert!(check(&ids, swapped).unwrap_err().contains("aa_pillar"));
         assert!(check(&ids, |_: &str, _: &str| None).unwrap_err().contains("does not"));
+        // a particle this game lacks is noted, not refused
+        let particles = SyncedIds {
+            registries: vec![("minecraft:particle_type".into(), vec![("bop:blood".into(), 128)])],
+        };
+        assert_eq!(check(&particles, |_: &str, _: &str| Some(-1)), Ok(vec!["minecraft:particle_type bop:blood".to_string()]));
         assert!(read_sync(&p[..p.len() - 1]).is_err());
     }
 }
