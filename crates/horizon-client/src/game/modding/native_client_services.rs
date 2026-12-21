@@ -95,10 +95,12 @@ impl Game<'_> {
         color: u32,
     ) {
         let [a, r, g, b] = color.to_be_bytes();
+        // mods name GUI sprites by id (`mymod:panel`); the helper takes the atlas's packed key
+        let sprite = self.gui.atlas.gui_packed_key(sprite);
         horizon_client::ui::nine_slice(
             batch,
             &self.gui.atlas,
-            sprite,
+            &sprite,
             rect[0],
             rect[1],
             rect[2],

@@ -194,6 +194,16 @@ impl HudAtlas {
             .copied()
     }
 
+    /// The packed key a GUI sprite id draws from, for the drawing helpers that take packed keys
+    /// (`ui::nine_slice`, `ui::blit_sprite`): a key already packed (`gui/sprites/...`, or an atlas
+    /// entry by that name) stays, a GUI id (`mymod:panel`, `container/slot`) becomes its packed key.
+    pub fn gui_packed_key(&self, id: &str) -> String {
+        if self.sprites.contains_key(id) {
+            return id.to_owned();
+        }
+        atlas_key_of_gui_sprite(id)
+    }
+
     /// Removed and failed entries reserve their names too: `gui_lookup` won't fall back.
     pub(super) fn has_gui_sprite(&self, id: &str) -> bool {
         self.gui_sprites.contains_key(gui_id(id))

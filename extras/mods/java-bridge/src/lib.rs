@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mod_api::{ClientHost, Hooks, ItemKey, ItemTooltipEvent, Registrar, RegistrationContext, RenderGuiPostEvent, Text};
+use mod_api::{ClientHost, CrosshairTarget, Hooks, ItemKey, ItemTooltipEvent, Registrar, RegistrationContext, RenderGuiPostEvent, Text};
 use mod_api::text::TextStyle;
 use wasmtime::{Caller, Config, Engine, Extern, Linker, Module, Store};
 
@@ -23,12 +23,24 @@ pub const ID: &str = "java_bridge";
 /// How long a HUD frame waits for the Java side, at most.
 pub const FRAME_WAIT: Duration = Duration::from_millis(3);
 
-/// One line the Java side drew: text, position in GUI pixels, colour (ARGB).
+/// One thing the Java side drew on the HUD, in GUI pixels (colours ARGB).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line {
-    pub text: String,
-    pub at: [f32; 2],
-    pub argb: u32,
+pub enum Draw {
+    /// A line of text from its top left, with the game's shadow or not.
+    Text { text: String, at: [f32; 2], argb: u32, shadow: bool },
+    /// GUI sprite `name` over `dst` (`[x, y, w, h]`): `src` is its part in the sprite's own pixels, `None` the whole
+    /// sprite as `GuiGraphicsExtractor.blitSprite` draws it (stretched, nine-sliced or tiled as its `gui.scaling` says).
+    Sprite { name: String, src: Option<[f32; 4]>, dst: [f32; 4], argb: u32 },
+    /// A filled rectangle `[x, y, w, h]`.
+    Fill { rect: [f32; 4], argb: u32 },
+    /// Item `id`'s icon with its top left at `at`, `size` pixels square.
+    Item { id: String, at: [f32; 2], size: f32 },
+}
+
+/// A rectangle from two corners in any order (`GuiGraphicsExtractor.fill`) as `[x, y, w, h]`.
+pub fn corners(x0: i32, y0: i32, x1: i32, y1: i32) -> [f32; 4] {
+    let (a, b) = (x0.min(x1) as f32, y0.min(y1) as f32);
+    [a, b, (x0.max(x1) as f32) - a, (y0.max(y1) as f32) - b]
 }
 
 /// A piece of a tooltip line: text and its colour (RGB; -1 keeps the line's own).
@@ -80,8 +92,11 @@ struct State {
     pending: Option<(u64, Event)>,
     current: Option<(u64, Event)>,
     done: u64,
-    drawing: Vec<Line>,
-    shown: Vec<Line>,
+    drawing: Vec<Draw>,
+    shown: Vec<Draw>,
+    /// What the Java side may ask about the game while it answers a HUD frame (`facade.query`): taken by Fusion
+    /// on its render thread right before the frame is asked, so the Java side never touches the game itself.
+    facts: HashMap<String, String>,
     tip_lines: Vec<Vec<Piece>>,
     tip_line: Vec<Piece>,
     tips: HashMap<Event, Vec<Vec<Piece>>>,
@@ -117,11 +132,16 @@ impl Shared {
         self.state.lock().unwrap().current.as_ref().map_or(none, |(_, e)| f(e))
     }
 
-    fn draw(&self, line: Line) {
+    fn draw(&self, draw: Draw) {
         let mut s = self.state.lock().unwrap();
-        if s.drawing.len() < 256 {
-            s.drawing.push(line);
+        if s.drawing.len() < 1024 {
+            s.drawing.push(draw);
         }
+    }
+
+    /// Java side: one fact about the game (empty when Fusion did not give it).
+    fn fact(&self, key: &str) -> String {
+        self.state.lock().unwrap().facts.get(key).cloned().unwrap_or_default()
     }
 
     fn tooltip_piece(&self, piece: Piece) {
@@ -169,8 +189,9 @@ impl Shared {
         drop(self.ready.wait_timeout_while(s, wait, |s| s.done < id && !s.stopped).unwrap());
     }
 
-    /// The newest HUD lines after at most `wait`.
-    fn frame(&self, wait: Duration) -> Vec<Line> {
+    /// The newest HUD drawing after at most `wait`; `facts` is what the Java side may ask about the game.
+    fn frame(&self, facts: HashMap<String, String>, wait: Duration) -> Vec<Draw> {
+        self.state.lock().unwrap().facts = facts;
         self.ask(Event::Frame, wait);
         self.state.lock().unwrap().shown.clone()
     }
@@ -194,6 +215,18 @@ impl Shared {
 pub fn argb(color: i32) -> u32 {
     let c = color as u32;
     if c >> 24 == 0 { c | 0xFF00_0000 } else { c }
+}
+
+/// Text colours as `GuiGraphicsExtractor.text` takes them: ARGB, so a colour with no alpha draws nothing (vanilla's
+/// rule); the old `draw_string` call kept RGB as opaque ([`argb`]).
+pub fn text_argb(color: i32) -> u32 {
+    color as u32
+}
+
+/// A sprite draw from the facade: `src` with a negative width is the whole sprite.
+pub fn sprite(name: String, dst: [i32; 4], src: [f32; 4], color: i32) -> Draw {
+    let src = (src[2] >= 0.0 && src.iter().all(|v| v.is_finite())).then_some(src);
+    Draw::Sprite { name, src, dst: dst.map(|v| v as f32), argb: color as u32 }
 }
 
 /// A tooltip line from its pieces: each piece keeps its colour.
@@ -306,9 +339,38 @@ fn add_facade(linker: &mut Linker<Arc<Shared>>) -> wasmtime::Result<()> {
     linker.func_wrap("facade", "event_int", |c: Caller<'_, Arc<Shared>>, i: i32| c.data().with_current(|e| e.int(i), 0))?;
     linker.func_wrap("facade", "draw_string", |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, x: i32, y: i32, color: i32| {
         if let Some(bytes) = read(&mut c, ptr, len.clamp(0, 4096)) {
-            let line = Line { text: String::from_utf8_lossy(&bytes).into_owned(), at: [x as f32, y as f32], argb: argb(color) };
-            c.data().draw(line);
+            c.data().draw(Draw::Text { text: String::from_utf8_lossy(&bytes).into_owned(), at: [x as f32, y as f32], argb: argb(color), shadow: true });
         }
+    })?;
+    linker.func_wrap("facade", "draw_text", |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, x: i32, y: i32, color: i32, shadow: i32| {
+        if let Some(bytes) = read(&mut c, ptr, len.clamp(0, 4096)) {
+            c.data().draw(Draw::Text { text: String::from_utf8_lossy(&bytes).into_owned(), at: [x as f32, y as f32], argb: text_argb(color), shadow: shadow != 0 });
+        }
+    })?;
+    linker.func_wrap(
+        "facade",
+        "draw_sprite",
+        |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, x: i32, y: i32, w: i32, h: i32, sx: f32, sy: f32, sw: f32, sh: f32, color: i32| {
+            if let Some(bytes) = read(&mut c, ptr, len.clamp(0, 512)) {
+                c.data().draw(sprite(String::from_utf8_lossy(&bytes).into_owned(), [x, y, w, h], [sx, sy, sw, sh], color));
+            }
+        },
+    )?;
+    linker.func_wrap("facade", "fill", |c: Caller<'_, Arc<Shared>>, x0: i32, y0: i32, x1: i32, y1: i32, color: i32| {
+        c.data().draw(Draw::Fill { rect: corners(x0, y0, x1, y1), argb: color as u32 });
+    })?;
+    linker.func_wrap("facade", "draw_item", |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, x: i32, y: i32, size: i32| {
+        if let Some(bytes) = read(&mut c, ptr, len.clamp(0, 512)) {
+            c.data().draw(Draw::Item { id: String::from_utf8_lossy(&bytes).into_owned(), at: [x as f32, y as f32], size: size as f32 });
+        }
+    })?;
+    linker.func_wrap("facade", "query", |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, buf: i32, cap: i32| {
+        let Some(key) = read(&mut c, ptr, len.clamp(0, 512)) else { return 0 };
+        let value = c.data().fact(&String::from_utf8_lossy(&key));
+        let bytes = value.as_bytes();
+        let n = bytes.len().min(usize::try_from(cap).unwrap_or(0));
+        write(&mut c, buf, &bytes[..n]);
+        bytes.len() as i32
     })?;
     linker.func_wrap("facade", "tooltip_piece", |mut c: Caller<'_, Arc<Shared>>, ptr: i32, len: i32, color: i32| {
         if let Some(bytes) = read(&mut c, ptr, len.clamp(0, 4096)) {
@@ -451,7 +513,35 @@ fn pump(shared: &Shared, stream: std::os::unix::net::UnixStream) -> std::io::Res
                 b'D' => {
                     let (x, y, color) = (int(&mut r)?, int(&mut r)?, int(&mut r)?);
                     let t = text(&mut r)?;
-                    shared.draw(Line { text: t, at: [x as f32, y as f32], argb: argb(color) });
+                    shared.draw(Draw::Text { text: t, at: [x as f32, y as f32], argb: argb(color), shadow: true });
+                }
+                b'T' => {
+                    let (x, y, color, shadow) = (int(&mut r)?, int(&mut r)?, int(&mut r)?, int(&mut r)?);
+                    let t = text(&mut r)?;
+                    shared.draw(Draw::Text { text: t, at: [x as f32, y as f32], argb: text_argb(color), shadow: shadow != 0 });
+                }
+                b'S' => {
+                    let dst = [int(&mut r)?, int(&mut r)?, int(&mut r)?, int(&mut r)?];
+                    let src = [int(&mut r)?, int(&mut r)?, int(&mut r)?, int(&mut r)?].map(|b| f32::from_bits(b as u32));
+                    let color = int(&mut r)?;
+                    let name = text(&mut r)?;
+                    shared.draw(sprite(name, dst, src, color));
+                }
+                b'F' => {
+                    let (x0, y0, x1, y1, color) = (int(&mut r)?, int(&mut r)?, int(&mut r)?, int(&mut r)?, int(&mut r)?);
+                    shared.draw(Draw::Fill { rect: corners(x0, y0, x1, y1), argb: color as u32 });
+                }
+                b'I' => {
+                    let (x, y, size) = (int(&mut r)?, int(&mut r)?, int(&mut r)?);
+                    let id = text(&mut r)?;
+                    shared.draw(Draw::Item { id, at: [x as f32, y as f32], size: size as f32 });
+                }
+                b'Q' => {
+                    let value = shared.fact(&text(&mut r)?);
+                    let bytes = &value.as_bytes()[..value.len().min(u16::MAX as usize)];
+                    w.write_all(&(bytes.len() as u16).to_be_bytes())?;
+                    w.write_all(bytes)?;
+                    w.flush()?;
                 }
                 b'P' => {
                     let color = int(&mut r)?;
@@ -469,6 +559,9 @@ fn pump(shared: &Shared, stream: std::os::unix::net::UnixStream) -> std::io::Res
 struct JavaBridge {
     running: OnceLock<Option<Arc<Shared>>>,
     item_ids: OnceLock<HashMap<ItemKey, String>>,
+    item_keys: OnceLock<HashMap<String, ItemKey>>,
+    /// The widths of the printable ASCII characters in the game's font, measured once ("font.ascii").
+    ascii: OnceLock<String>,
 }
 
 impl JavaBridge {
@@ -486,6 +579,31 @@ impl JavaBridge {
                 None
             })
             .as_ref()
+    }
+
+    /// What the facade may ask about the game this frame ([`Shared::fact`]).
+    fn facts(&self, host: &dyn ClientHost, size: [f32; 2]) -> HashMap<String, String> {
+        let mut f = HashMap::new();
+        f.insert("gui.width".into(), (size[0] as i32).to_string());
+        f.insert("gui.height".into(), (size[1] as i32).to_string());
+        // what the crosshair is on: "player", "living" (another living entity), "entity", or nothing
+        if let Some(CrosshairTarget::Entity { entity, .. }) = host.crosshair_target() {
+            let kind = if host.player_skin(entity).is_some() {
+                "player"
+            } else if host.living(entity).is_some() {
+                "living"
+            } else {
+                "entity"
+            };
+            f.insert("crosshair.entity".into(), kind.into());
+        }
+        f.insert("crosshair.living".into(), if host.crosshair_living() { "1" } else { "0" }.into());
+        f
+    }
+
+    fn item_key(&self, host: &dyn ClientHost, id: &str) -> Option<ItemKey> {
+        let keys = self.item_keys.get_or_init(|| host.item_ids().into_iter().filter_map(|i| Some((i.to_string(), host.item_key(&i)?))).collect());
+        keys.get(id).copied()
     }
 
     fn item_id(&self, host: &dyn ClientHost, item: ItemKey) -> Option<String> {
@@ -506,8 +624,23 @@ impl Hooks for JavaBridge {
         }
         let Some(shared) = self.shared() else { return };
         let draw = &mut *event.draw;
-        for line in shared.frame(FRAME_WAIT) {
-            draw.text(&line.text, line.at, line.argb, true);
+        let ascii = self.ascii.get_or_init(|| (32u8..=126).map(|c| (draw.text_width(&char::from(c).to_string()).round() as i32).to_string()).collect::<Vec<_>>().join(","));
+        let mut facts = self.facts(host, draw.size());
+        facts.insert("font.ascii".into(), ascii.clone());
+        for d in shared.frame(facts, FRAME_WAIT) {
+            match d {
+                Draw::Text { text, at, argb, shadow } => draw.text(&text, at, argb, shadow),
+                Draw::Sprite { name, src: Some(src), dst, argb } => {
+                    draw.sprite(&name, src, dst, Some(argb));
+                }
+                Draw::Sprite { name, src: None, dst, argb } => draw.gui_nine_slice(&name, dst, argb),
+                Draw::Fill { rect, argb } => draw.fill(rect, argb),
+                Draw::Item { id, at, size } => {
+                    if let Some(key) = self.item_key(host, &id) {
+                        draw.item(key, at, size);
+                    }
+                }
+            }
         }
     }
 
@@ -554,6 +687,13 @@ mod tests {
         assert_eq!(argb(0x80ff_ffffu32 as i32), 0x80FF_FFFF);
     }
 
+    fn text_of(d: &Draw) -> &str {
+        match d {
+            Draw::Text { text, .. } => text,
+            _ => "",
+        }
+    }
+
     fn tip(damage: i32) -> Event {
         Event::Tooltip { item: "minecraft:diamond_sword".into(), damage, max_damage: 1561, flags: 0, count: 1 }
     }
@@ -566,7 +706,7 @@ mod tests {
                 match shared.next_event() {
                     0 => break,
                     1 => {
-                        shared.draw(Line { text: format!("frame {frames}"), at: [1.0, 2.0], argb: 1 });
+                        shared.draw(Draw::Text { text: format!("frame {frames}"), at: [1.0, 2.0], argb: 1, shadow: true });
                         frames += 1;
                     }
                     _ => {
@@ -585,9 +725,9 @@ mod tests {
         let shared = Arc::new(Shared::default());
         let t = java(shared.clone());
         let wait = Duration::from_secs(5);
-        assert_eq!(shared.frame(wait)[0].text, "frame 0");
+        assert_eq!(text_of(&shared.frame(HashMap::new(), wait)[0]), "frame 0");
         assert_eq!(shared.tooltip(tip(100), wait).unwrap(), [vec![Piece { text: "damage 100".into(), color: 0x55FF55 }]]);
-        assert_eq!(shared.frame(wait)[0].text, "frame 1");
+        assert_eq!(text_of(&shared.frame(HashMap::new(), wait)[0]), "frame 1");
         assert_eq!(shared.tooltip(tip(7), wait).unwrap()[0][0].text, "damage 7");
         shared.stop();
         t.join().unwrap();
@@ -609,7 +749,7 @@ mod tests {
     fn a_slow_java_side_never_holds_a_frame_longer_than_the_wait() {
         let shared = Shared::default();
         let t = std::time::Instant::now();
-        assert!(shared.frame(Duration::from_millis(5)).is_empty());
+        assert!(shared.frame(HashMap::new(), Duration::from_millis(5)).is_empty());
         assert!(shared.tooltip(tip(3), Duration::from_millis(5)).is_none());
         assert!(t.elapsed() < Duration::from_millis(500));
     }
@@ -642,11 +782,37 @@ mod tests {
                     out.extend(t.as_bytes());
                 };
                 if head[0] == 1 {
+                    // asks a fact first: the answer comes back on the socket before anything else
+                    let mut q = vec![b'Q'];
+                    text(&mut q, "gui.width");
+                    theirs.write_all(&q).unwrap();
+                    let mut n = [0; 2];
+                    theirs.read_exact(&mut n).unwrap();
+                    let mut v = vec![0; usize::from(u16::from_be_bytes(n))];
+                    theirs.read_exact(&mut v).unwrap();
                     out.push(b'D');
                     for v in [3i32, 4, 0xffcc00] {
                         out.extend(v.to_be_bytes());
                     }
-                    text(&mut out, "hud");
+                    text(&mut out, &format!("hud {}", String::from_utf8_lossy(&v)));
+                    out.push(b'S');
+                    for v in [10i32, 20, 15, 15] {
+                        out.extend(v.to_be_bytes());
+                    }
+                    for v in [-1.0f32, 0.0, -1.0, 0.0] {
+                        out.extend(v.to_bits().to_be_bytes());
+                    }
+                    out.extend((-1i32).to_be_bytes());
+                    text(&mut out, "crosshairindicator:crosshair");
+                    out.push(b'F');
+                    for v in [5i32, 6, 1, 2, 0x8000_0000u32 as i32] {
+                        out.extend(v.to_be_bytes());
+                    }
+                    out.push(b'I');
+                    for v in [1i32, 2, 16] {
+                        out.extend(v.to_be_bytes());
+                    }
+                    text(&mut out, "minecraft:stone");
                 } else {
                     let damage = i32::from_be_bytes(ints[0..4].try_into().unwrap());
                     out.push(b'P');
@@ -659,8 +825,11 @@ mod tests {
             }
         });
         let wait = Duration::from_secs(5);
-        let frame = shared.frame(wait);
-        assert_eq!((frame[0].text.as_str(), frame[0].at, frame[0].argb), ("hud", [3.0, 4.0], 0xFFFF_CC00));
+        let frame = shared.frame(HashMap::from([("gui.width".to_owned(), "427".to_owned())]), wait);
+        assert_eq!(frame[0], Draw::Text { text: "hud 427".into(), at: [3.0, 4.0], argb: 0xFFFF_CC00, shadow: true });
+        assert_eq!(frame[1], Draw::Sprite { name: "crosshairindicator:crosshair".into(), src: None, dst: [10.0, 20.0, 15.0, 15.0], argb: u32::MAX });
+        assert_eq!(frame[2], Draw::Fill { rect: [1.0, 2.0, 4.0, 4.0], argb: 0x8000_0000 });
+        assert_eq!(frame[3], Draw::Item { id: "minecraft:stone".into(), at: [1.0, 2.0], size: 16.0 });
         let lines = shared.tooltip(tip(42), wait).unwrap();
         assert_eq!(lines, [vec![Piece { text: "minecraft:diamond_sword 42".into(), color: -1 }]]);
         shared.stop();
