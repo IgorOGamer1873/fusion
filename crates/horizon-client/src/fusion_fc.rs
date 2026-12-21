@@ -150,6 +150,10 @@ pub fn check(ids: &SyncedIds, local: impl Fn(&str, &str) -> Option<i32>) -> Resu
             match local(registry, id) {
                 Some(mine) if mine == *raw => {}
                 Some(-1) | None if !strict => missing.push(format!("{registry} {id}")),
+                // another number outside blocks and items: 26.4 has one entry per fluid where a world fluid of
+                // Fusion has two (source and flowing), so a mod's fluids count differently; what is in the world
+                // comes from block states, which match. Noted, not refused.
+                Some(mine) if !strict => missing.push(format!("{registry} {id} ({raw} on the server, {mine} here)")),
                 Some(mine) if mine != -1 => {
                     return Err(format!(
                         "FC: {registry} {id} is {raw} on the server and {mine} here. Start it again from Igor's Box."
@@ -229,7 +233,7 @@ pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
     log::info!("FC: the server's mod blocks and items match this game's ({mods} mod registry entries)");
     if !missing.is_empty() {
         log::warn!(
-            "FC: {} mod entries this game has no table for (sounds and particles are found by name in the mods' files): {}",
+            "FC: {} mod entries this game has no table for or numbers differently (sounds and particles are found by name in the mods' files): {}",
             missing.len(),
             missing.join(", ")
         );
@@ -328,6 +332,14 @@ mod tests {
             registries: vec![("minecraft:particle_type".into(), vec![("bop:blood".into(), 128)])],
         };
         assert_eq!(check(&particles, |_: &str, _: &str| Some(-1)), Ok(vec!["minecraft:particle_type bop:blood".to_string()]));
+        // a fluid numbered differently (Fusion's world fluids have a flowing entry 26.4 does not) is noted too
+        let fluids = SyncedIds {
+            registries: vec![("minecraft:fluid".into(), vec![("bop:liquid_null".into(), 4)])],
+        };
+        assert_eq!(
+            check(&fluids, |_: &str, _: &str| Some(5)),
+            Ok(vec!["minecraft:fluid bop:liquid_null (4 on the server, 5 here)".to_string()])
+        );
         assert!(read_sync(&p[..p.len() - 1]).is_err());
     }
 }
