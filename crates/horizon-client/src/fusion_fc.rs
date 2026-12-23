@@ -18,6 +18,10 @@
 pub const REGISTER: &str = "minecraft:register";
 pub const SYNC: &str = "fabric:registry/sync";
 pub const SYNC_COMPLETE: &str = "fabric:registry/sync/complete";
+/// Fabric API's mod protocols: the server lists the protocol of each mod that declares one
+/// (`fabric:mod_protocol_v1`) and refuses a client that cannot answer which it speaks.
+pub const MOD_PROTOCOL_REQUEST: &str = "fabric:mod_protocol/request/v1";
+pub const MOD_PROTOCOL_RESPONSE: &str = "fabric:mod_protocol/response/v1";
 
 /// Whether this launch joins an FC server.
 pub fn enabled() -> bool {
@@ -47,7 +51,64 @@ fn answer_register_when(on: bool, server_channels: &[u8]) -> Option<Vec<u8>> {
     let does_sync = server_channels
         .split(|b| *b == 0)
         .any(|name| name == SYNC_COMPLETE.as_bytes());
-    does_sync.then(|| SYNC.as_bytes().to_vec())
+    let asks_protocols = server_channels
+        .split(|b| *b == 0)
+        .any(|name| name == MOD_PROTOCOL_RESPONSE.as_bytes());
+    does_sync.then(|| {
+        let mut channels = SYNC.as_bytes().to_vec();
+        channels.push(0);
+        channels.extend_from_slice(FABRIC_OPEN_SCREEN.as_bytes());
+        if asks_protocols {
+            channels.push(0);
+            channels.extend_from_slice(MOD_PROTOCOL_REQUEST.as_bytes());
+        }
+        channels
+    })
+}
+
+/// The answer to `fabric:mod_protocol/request/v1` (a list of mod id, name, protocol version and
+/// the version it requires, then whether a mismatch disconnects): FC's content is made from this
+/// server's own mods, so each is answered with the server's own protocol version.
+pub fn answer_mod_protocols(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut r = Reader { data, at: 0 };
+    let count = r.var_int()?;
+    if !(0..=4096).contains(&count) {
+        return Err("mod protocols: bad count".into());
+    }
+    let mut out = Vec::new();
+    write_var(&mut out, count as u32);
+    for _ in 0..count {
+        let id = r.string()?;
+        let _name = r.string()?;
+        let version = r.string()?;
+        let _require = r.string()?;
+        write_text(&mut out, &id);
+        write_text(&mut out, &version);
+    }
+    let _disconnect = r.byte()?;
+    if r.at != data.len() {
+        return Err("mod protocols: bytes left over".into());
+    }
+    write_var(&mut out, 0); // no mod here that the server lacks
+    log::info!("FC: answered the server's {count} mod protocols");
+    Ok(out)
+}
+
+fn write_var(out: &mut Vec<u8>, mut v: u32) {
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn write_text(out: &mut Vec<u8>, s: &str) {
+    write_var(out, s.len() as u32);
+    out.extend_from_slice(s.as_bytes());
 }
 
 /// What a `fabric:registry/sync` payload says: for each registry, its entries and raw ids.
@@ -201,6 +262,36 @@ pub fn mod_name(registry: &str, id: i32) -> Option<String> {
     synced.as_ref()?.get(registry)?.get(&id).cloned()
 }
 
+/// The raw id the FC server gave a mod entry's name in `registry` (the reverse of [`mod_name`]).
+pub fn mod_raw_id(registry: &str, name: &str) -> Option<i32> {
+    let synced = SYNCED.read().unwrap_or_else(|e| e.into_inner());
+    synced.as_ref()?.get(registry)?.iter().find(|(_, n)| n.as_str() == name).map(|(raw, _)| *raw)
+}
+
+/// Fabric API opens an extended menu (one that needs the server's data, `ExtendedMenuType`) with its
+/// own packet instead of `ClientboundOpenScreenPacket`: the menu type's name, the container id as a
+/// byte, the title, then the mod's data, which only the mod's own screen reads.
+pub const FABRIC_OPEN_SCREEN: &str = "fabric-menu-api-v1:open_screen";
+
+/// That packet as the vanilla one, with the server's raw id of the menu type.
+pub fn open_screen(data: &[u8]) -> Result<horizon_protocol::packets::play::OpenScreen, String> {
+    read_open_screen(data, |menu| mod_raw_id("minecraft:menu", menu))
+}
+
+fn read_open_screen(
+    data: &[u8],
+    raw_id: impl Fn(&str) -> Option<i32>,
+) -> Result<horizon_protocol::packets::play::OpenScreen, String> {
+    use horizon_protocol::buf::Codec;
+    let mut r = Reader { data, at: 0 };
+    let menu = r.string()?;
+    let container = i32::from(r.byte()? as i8);
+    let mut nbt = horizon_protocol::buf::Reader::new(&data[r.at..]);
+    let title = horizon_protocol::buf::TrustedNbt::read(&mut nbt).map_err(|e| format!("open screen title: {e}"))?;
+    let raw = raw_id(&menu).ok_or_else(|| format!("open screen: the server did not sync menu {menu}"))?;
+    Ok(horizon_protocol::packets::play::OpenScreen { container, menu: raw, title })
+}
+
 fn keep(ids: &SyncedIds) {
     let mods = ids
         .registries
@@ -244,6 +335,45 @@ pub fn accept(data: &[u8], root: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn opens_fabrics_extended_menu_as_the_vanilla_packet() {
+        use horizon_protocol::buf::Codec;
+        let title = horizon_core::nbt::Tag::String("Cooking Pot".into());
+        let mut p = Vec::new();
+        text(&mut p, "farmersdelight:cooking_pot");
+        p.push(3);
+        let mut w = horizon_protocol::buf::Writer::new();
+        horizon_protocol::buf::TrustedNbt::write(&title, &mut w);
+        p.extend_from_slice(&w.data);
+        p.extend_from_slice(&[0, 0, 0, 7, 0, 0, 0, 2]); // the mod's data: a block position
+        let open = read_open_screen(&p, |m| (m == "farmersdelight:cooking_pot").then_some(41)).unwrap();
+        assert_eq!((open.container, open.menu, open.title), (3, 41, title));
+        assert!(read_open_screen(&p, |_| None).is_err());
+    }
+
+    #[test]
+    fn answers_the_servers_mod_protocols_with_its_own_versions() {
+        let mut p = Vec::new();
+        var(&mut p, 1);
+        for t in ["travelersbackpack:travelersbackpack", "Traveler's Backpack", "11.5.3", "=11.5.3"] {
+            text(&mut p, t);
+        }
+        p.push(1); // disconnect on a mismatch
+        let mut want = Vec::new();
+        var(&mut want, 1);
+        text(&mut want, "travelersbackpack:travelersbackpack");
+        text(&mut want, "11.5.3");
+        var(&mut want, 0);
+        assert_eq!(answer_mod_protocols(&p), Ok(want));
+        assert!(answer_mod_protocols(&p[..p.len() - 1]).is_err());
+        // the request channel is answered only when the server takes the response
+        let channels = format!("{SYNC_COMPLETE}\0{MOD_PROTOCOL_RESPONSE}");
+        assert_eq!(
+            answer_register_when(true, channels.as_bytes()).unwrap(),
+            format!("{SYNC}\0{FABRIC_OPEN_SCREEN}\0{MOD_PROTOCOL_REQUEST}").into_bytes()
+        );
+    }
+
+    #[test]
     fn names_a_mod_sound_or_particle_by_the_servers_raw_id() {
         let ids = SyncedIds {
             registries: vec![
@@ -283,7 +413,7 @@ mod tests {
         assert_eq!(answer_register_when(true, b"fabric:registry/sync"), None);
         assert_eq!(
             answer_register_when(true, b"c:version\0fabric:registry/sync/complete"),
-            Some(SYNC.as_bytes().to_vec())
+            Some(format!("{SYNC}\0{FABRIC_OPEN_SCREEN}").into_bytes())
         );
         assert_eq!(answer_register_when(true, b"c:version\0c:register"), None);
     }

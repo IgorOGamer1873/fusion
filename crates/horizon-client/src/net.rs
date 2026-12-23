@@ -2237,6 +2237,20 @@ fn receive_play(
                     receive_brand(&p, send);
                 }
             }
+            // FC: Fabric API's own packet that opens an extended menu, as the vanilla one.
+            play::Clientbound::CustomPayload(p)
+                if p.channel == crate::fusion_fc::FABRIC_OPEN_SCREEN && crate::fusion_fc::enabled() =>
+            {
+                match crate::fusion_fc::open_screen(&p.data) {
+                    Ok(open) => emit_waiting(
+                        send,
+                        lang,
+                        &mut batch,
+                        Event::Packet(Box::new(play::Clientbound::OpenScreen(open))),
+                    )?,
+                    Err(e) => log::warn!("FC: {e}"),
+                }
+            }
             // A far tile, straight to the sampler waiting for it.
             play::Clientbound::CustomPayload(p) if p.channel == crate::lod_net::CHANNEL => {
                 far.deliver(p.data);
@@ -2525,6 +2539,14 @@ fn configure(
                 reply(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
                     channel: crate::fusion_fc::SYNC_COMPLETE.into(),
                     data: Vec::new(),
+                }))?;
+            }
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == crate::fusion_fc::MOD_PROTOCOL_REQUEST && crate::fusion_fc::enabled() =>
+            {
+                reply(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                    channel: crate::fusion_fc::MOD_PROTOCOL_RESPONSE.into(),
+                    data: crate::fusion_fc::answer_mod_protocols(&p.data).map_err(Reason::plain)?,
                 }))?;
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
