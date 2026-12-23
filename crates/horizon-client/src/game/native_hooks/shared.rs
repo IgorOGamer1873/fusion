@@ -4113,7 +4113,17 @@ impl Game<'_> {
             return false;
         };
         let atlas = &self.gui.atlas;
-        if !s.screen.own_background {
+        // A declared screen's own picture (FC: the mod's texture), as vanilla's container
+        // screens blit theirs from the top left; a plain panel when the game lacks it.
+        let picture = self
+            .native_screen_menu()
+            .and_then(horizon_client::containers::mod_menu_screen)
+            .and_then(|d| d.background.clone())
+            .filter(|b| atlas.sprites.contains_key(b.as_str()));
+        if let Some(picture) = picture.filter(|_| !s.screen.own_background) {
+            let (w, h) = (s.screen.width, s.screen.height);
+            batch.texture_blit_baked(atlas, &picture, [ox, oy, w, h], [0.0; 2], [256.0; 2]);
+        } else if !s.screen.own_background {
             let (w, h) = (s.screen.width, s.screen.height);
             batch.fill(atlas, ox, oy, w, h, rgba(0, 0, 0, 255));
             batch.fill(

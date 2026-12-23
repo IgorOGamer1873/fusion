@@ -1257,6 +1257,11 @@ pub struct MenuScreen {
     /// the inventory's first row's left slot; `[8, 84]` by default (the hotbar is 58 below).
     #[serde(default = "MenuScreen::inventory")]
     pub inventory: [i16; 2],
+    /// the panel's picture: a texture of the mod's (`namespace:gui/name`, under `textures/`,
+    /// without `.png`) whose top left `width` by `height` GUI pixels are the panel, as vanilla's
+    /// container screens draw theirs; without it (or when the game lacks it) a plain panel.
+    #[serde(default)]
+    pub background: Option<String>,
 }
 
 impl MenuScreen {
@@ -2226,10 +2231,13 @@ impl Content {
             if let Some(screen) = &file.screen
                 && (screen.slots.len() != usize::from(file.slots)
                     || !(1..=1024).contains(&screen.width)
-                    || !(1..=1024).contains(&screen.height))
+                    || !(1..=1024).contains(&screen.height)
+                    || screen.background.as_deref().is_some_and(|b| {
+                        b.split_once(':').is_none_or(|(ns, path)| ns.is_empty() || path.is_empty() || b.contains(".."))
+                    }))
             {
                 return Err(format!(
-                    "{name}: screen has one place per slot ({}) and a size of 1 to 1024",
+                    "{name}: screen has one place per slot ({}), a size of 1 to 1024 and a background named namespace:path",
                     file.slots
                 ));
             }
@@ -3545,6 +3553,20 @@ capabilities = ["registries"]
         )];
         let err = hmod("menu-screen-short", MANIFEST_TEXT, short).unwrap_err();
         assert!(err.to_string().contains("one place per slot"), "{err}");
+        assert_eq!(screen.background, None);
+        // a background is a texture named namespace:path
+        let pictured: &[(&str, &[u8])] = &[(
+            "data/ruby/horizon/menu/box.json",
+            br#"{"slots": 1, "screen": {"slots": [[44, 20]], "background": "ruby:gui/box"}}"#,
+        )];
+        let content = hmod("menu-screen-picture", MANIFEST_TEXT, pictured).unwrap();
+        let screen = content.menu_types[0].screen.as_ref().unwrap();
+        assert_eq!(screen.background.as_deref(), Some("ruby:gui/box"));
+        for bad in [&br#""gui/box""#[..], br#""ruby:""#, br#""ruby:../x""#] {
+            let json = [&br#"{"slots": 1, "screen": {"slots": [[44, 20]], "background": "#[..], bad, b"}}"].concat();
+            let files: &[(&str, &[u8])] = &[("data/ruby/horizon/menu/box.json", &json)];
+            assert!(hmod("menu-screen-bad-picture", MANIFEST_TEXT, files).is_err());
+        }
     }
 
     #[test]

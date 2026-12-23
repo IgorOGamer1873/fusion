@@ -1080,8 +1080,10 @@ The declaration specifies per-slot rules through `results`; clicks are handled b
 A menu no mod screen places can carry its own `screen` in the declaration: the panel's `width` and `height` (176
 and 166 by default), each container slot's top left in `slots` (one `[x, y]` per slot, as `Slot.x`/`Slot.y`) and the
 inventory's first slot in `inventory` (`[8, 84]` by default, the hotbar 58 below). The game draws it with the plain
-panel and slot frames, the title and the inventory label; a mod screen for the menu still wins. FC declares the menus
-of a Fabric server's mods this way.
+panel and slot frames, the title and the inventory label; a mod screen for the menu still wins. With `background`
+(a texture of the mod's, `namespace:gui/name` under `textures/`, without `.png`) the panel is that texture's top left
+`width` by `height` pixels instead, as vanilla's container screens draw theirs; a texture the game lacks falls back to
+the plain panel. FC declares the menus of a Fabric server's mods this way.
 
 ```json
 { "slots": 6, "data_slots": 1, "results": [5], "screen": { "slots": [[44, 20], [26, 38], [44, 38], [62, 38], [44, 56], [116, 38]] } }

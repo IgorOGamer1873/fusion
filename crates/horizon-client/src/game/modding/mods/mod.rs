@@ -1651,6 +1651,7 @@ fn register_menu_types(
                 height: screen.height,
                 slots: screen.slots.clone(),
                 inventory: screen.inventory,
+                background: screen.background.clone(),
             },
         ))
     }));

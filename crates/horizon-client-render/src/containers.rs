@@ -140,6 +140,8 @@ pub struct ModMenuScreen {
     pub height: u16,
     pub slots: Vec<[i16; 2]>,
     pub inventory: [i16; 2],
+    /// the panel's texture (`namespace:gui/name`), drawn instead of the plain panel.
+    pub background: Option<String>,
 }
 
 static MOD_MENU_SCREENS: std::sync::OnceLock<HashMap<String, ModMenuScreen>> = std::sync::OnceLock::new();
