@@ -465,14 +465,15 @@ impl Game<'_> {
                 .audio
                 .stop_sounds(p.sound.as_deref(), p.source.map(|s| s as usize)),
             C::AddEntity(p) => {
-                let kind = self
-                    .remote
-                    .as_ref()
-                    .and_then(|r| {
-                        r.builtin
-                            .get("minecraft:entity_type")?
-                            .name(p.kind)
-                            .map(str::to_owned)
+                // FC: a mod's entity type is the one the Fabric server synced under that number.
+                let kind = horizon_client::fusion_fc::mod_name("minecraft:entity_type", p.kind)
+                    .or_else(|| {
+                        self.remote.as_ref().and_then(|r| {
+                            r.builtin
+                                .get("minecraft:entity_type")?
+                                .name(p.kind)
+                                .map(str::to_owned)
+                        })
                     })
                     .unwrap_or_default();
                 // ClientPacketListener.createEntityFromPacket: a player
