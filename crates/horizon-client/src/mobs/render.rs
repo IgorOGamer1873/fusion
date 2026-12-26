@@ -509,6 +509,10 @@ pub fn body<'a>(m: &'a Mob) -> (Cow<'static, str>, Cow<'a, str>) {
             Cow::Borrowed(s)
         }
     };
+    if m.kind.own_model() {
+        // A content mod's own model (FC: the mod's GeckoLib model): `m.kind.model`, its texture.
+        return ("main".into(), Cow::Borrowed(m.kind.texture.as_str()));
+    }
     if avatar(m) {
         // AvatarRenderer: PlayerModel's slim layer for a slim skin.
         return (

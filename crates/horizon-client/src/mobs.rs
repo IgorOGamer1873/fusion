@@ -317,6 +317,12 @@ impl MobType {
     pub fn layer(&self, key: &str) -> Option<&Arc<Part>> {
         self.layers.get(key)
     }
+    /// A content mod's mob with its own model (`own_model`, FC's from a GeckoLib `.geo.json`):
+    /// `model` and `texture` are its, and its template's layers are gone. Its texture is the
+    /// mod's (`namespace:entity/name`); vanilla's never name their namespace.
+    pub fn own_model(&self) -> bool {
+        self.texture.contains(':')
+    }
     /// `instanceof Enemy` for the type's mobs. The zombie horse, camel husk and zombie nautilus
     /// are in the monster category but extend `Animal`/`AbstractNautilus`, and the sulfur cube
     /// extends `AbstractCubeMob` without `Enemy`, as the slime and magma cube add it: none of
@@ -550,6 +556,13 @@ impl MobTypes {
             let passenger_attachments =
                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
             let sound_overrides = entity_sounds::Sounds::load(&id, t)?;
+            // A content mod's own look: its model and texture instead of the template's.
+            let own = t["own_model"]["texture"]
+                .as_str()
+                .filter(|tex| tex.contains(':') && t["own_model"]["part"].is_object());
+            if own.is_some() {
+                layers.clear();
+            }
             let ambient_interval = sound_overrides
                 .ambient_interval
                 .unwrap_or_else(|| def.ambient_interval());
@@ -591,7 +604,10 @@ impl MobTypes {
                     max_head_y_rot: def.max_head_y_rot(),
                     ambient_interval,
                     flags,
-                    model: model.map_or_else(
+                    model: if own.is_some() {
+                        Arc::new(Part::parse("root", &t["own_model"]["part"]))
+                    } else {
+                        model.map_or_else(
                         || empty_model.clone(),
                         |model| {
                             Arc::new({
@@ -602,9 +618,10 @@ impl MobTypes {
                                 part
                             })
                         },
-                    ),
+                    )
+                    },
                     layers,
-                    texture: def.texture.to_owned(),
+                    texture: own.unwrap_or(def.texture).to_owned(),
                     brain: def.brain(),
                     anim: def.anim,
                     sounds: def.sounds,

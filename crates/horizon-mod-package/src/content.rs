@@ -1190,7 +1190,7 @@ pub const LIVING_TEMPLATES: [&str; 8] = [
 pub mod entity_sounds;
 mod entity_type;
 pub mod references;
-pub use entity_type::EntityType;
+pub use entity_type::{EntityType, OwnModel};
 
 /// A block entity type declared in code, with the blocks it supports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2185,8 +2185,14 @@ impl Content {
                     }
                 }
                 file.validate_box(&name)?;
+                if let Some(model) = &file.model {
+                    model.validate(&name)?;
+                }
                 self.entity_types.push(EntityType { id: kind, ..file });
                 continue;
+            }
+            if file.model.is_some() {
+                return Err(format!("{name}: only a living type has its own model"));
             }
             if !file.attributes.is_empty() {
                 return Err(format!(
@@ -3812,6 +3818,23 @@ capabilities = ["registries"]
             let e = hmod(case, MANIFEST_TEXT, files).unwrap_err();
             assert!(e.contains(why), "{case}: {e}");
         }
+    }
+
+    #[test]
+    fn a_living_type_draws_its_own_model() {
+        let part = r#"{"pose": [0, 24, 0, 0, 0, 0, 1, 1, 1], "polygons": [], "children": {}}"#;
+        let living = format!(r#"{{"template": "minecraft:wolf", "model": {{"part": {part}, "texture": "ruby:entity/duck"}}}}"#);
+        let files: &[(&str, &[u8])] = &[("data/ruby/horizon/entity_type/duck.json", living.as_bytes())];
+        let content = hmod("own-model", MANIFEST_TEXT, files).unwrap();
+        let model = content.entity_types[0].model.as_ref().unwrap();
+        assert_eq!(model.texture, "ruby:entity/duck");
+        let bad = living.replace("ruby:entity/duck", "entity/duck");
+        let files: &[(&str, &[u8])] = &[("data/ruby/horizon/entity_type/duck.json", bad.as_bytes())];
+        assert!(hmod("own-model-bad", MANIFEST_TEXT, files).is_err());
+        let thrown = format!(r#"{{"template": "minecraft:snowball", "item": "ruby:gem", "model": {{"part": {part}, "texture": "ruby:entity/x"}}}}"#);
+        let files: &[(&str, &[u8])] = &[("data/ruby/horizon/item/gem.json", ITEM), ("data/ruby/horizon/entity_type/bolt.json", thrown.as_bytes())];
+        let err = hmod("own-model-thrown", MANIFEST_TEXT, files).unwrap_err();
+        assert!(err.to_string().contains("only a living type"), "{err}");
     }
 
     #[test]

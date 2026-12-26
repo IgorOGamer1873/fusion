@@ -52,6 +52,52 @@ pub struct EntityType {
     /// thrown types cannot set it.
     #[serde(default, deserialize_with = "deserialize_allowed_in_peaceful")]
     pub allowed_in_peaceful: Option<bool>,
+    /// a living type's own look, drawn instead of its template's model and texture.
+    #[serde(default)]
+    pub model: Option<OwnModel>,
+}
+
+/// a mob's own model: `part` in `entity-models.json`'s shape (`pose`, `polygons` of four
+/// `[x, y, z, u, v]` corners, `normals`, `children` by name), in vanilla pixels with UVs from 0
+/// to 1, and `texture`, a texture of the mod's (`namespace:entity/name`). FC makes it from a
+/// GeckoLib `.geo.json`.
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnModel {
+    pub part: serde_json::Value,
+    pub texture: String,
+}
+
+impl OwnModel {
+    /// The model's whole tree is at most this many parts and polygons.
+    pub const MAX_PIECES: usize = 4096;
+
+    pub(super) fn validate(&self, name: &str) -> Result<(), String> {
+        let good = self.texture.split_once(':').is_some_and(|(ns, path)| {
+            !ns.is_empty() && !path.is_empty() && !self.texture.contains("..")
+        });
+        if !good {
+            return Err(format!("{name}: model texture is namespace:path"));
+        }
+        fn count(v: &serde_json::Value, left: &mut usize) -> bool {
+            let Some(o) = v.as_object() else { return false };
+            let polygons = o.get("polygons").and_then(|p| p.as_array()).map_or(0, Vec::len);
+            if *left < 1 + polygons {
+                return false;
+            }
+            *left -= 1 + polygons;
+            o.get("children")
+                .and_then(|c| c.as_object())
+                .is_none_or(|c| c.values().all(|c| count(c, left)))
+        }
+        if !count(&self.part, &mut Self::MAX_PIECES.clone()) {
+            return Err(format!(
+                "{name}: model part is an object of at most {} parts and polygons",
+                Self::MAX_PIECES
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn deserialize_passenger_attachments<'de, D: serde::Deserializer<'de>>(
