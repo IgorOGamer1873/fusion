@@ -2782,7 +2782,12 @@ fn pose_layer(
     } else {
         poses.reset(part);
     }
-    anim::setup(m, s, poses, &data.animations);
+    if m.kind.own_model() {
+        // A content mod's own model (FC: a GeckoLib mob): its own clips, not the template's.
+        super::own_animation::pose(&m.kind.id, s, poses);
+    } else {
+        anim::setup(m, s, poses, &data.animations);
+    }
     if let Some(animation) = custom.and_then(|c| c.animation.as_ref()) {
         animation.run(m, s, poses);
     }

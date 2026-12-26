@@ -23,6 +23,7 @@ pub mod camel;
 pub mod caravan;
 pub mod cem;
 pub mod cem_anim;
+pub mod own_animation;
 pub mod combat;
 pub mod control;
 pub mod conversion;
@@ -563,6 +564,10 @@ impl MobTypes {
             if own.is_some() {
                 layers.clear();
             }
+            own_animation::set(
+                &id,
+                own.and_then(|_| own_animation::parse(&t["own_model"]["animations"])),
+            );
             let ambient_interval = sound_overrides
                 .ambient_interval
                 .unwrap_or_else(|| def.ambient_interval());

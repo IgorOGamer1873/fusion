@@ -66,11 +66,17 @@ pub struct EntityType {
 pub struct OwnModel {
     pub part: serde_json::Value,
     pub texture: String,
+    /// its `walk` and `idle` keyframes, in the model's frame: `{name: {length, loop, bones:
+    /// {bone: {rotation, position, scale: [[seconds, x, y, z], ...]}}}}` (radians, pixels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animations: Option<serde_json::Value>,
 }
 
 impl OwnModel {
     /// The model's whole tree is at most this many parts and polygons.
     pub const MAX_PIECES: usize = 4096;
+    /// The animations hold at most this many keyframes.
+    pub const MAX_KEYS: usize = 65536;
 
     pub(super) fn validate(&self, name: &str) -> Result<(), String> {
         let good = self.texture.split_once(':').is_some_and(|(ns, path)| {
@@ -89,6 +95,22 @@ impl OwnModel {
             o.get("children")
                 .and_then(|c| c.as_object())
                 .is_none_or(|c| c.values().all(|c| count(c, left)))
+        }
+        if let Some(animations) = &self.animations {
+            let keys: usize = animations
+                .as_object()
+                .into_iter()
+                .flatten()
+                .flat_map(|(_, clip)| clip["bones"].as_object().into_iter().flatten())
+                .flat_map(|(_, ch)| ch.as_object().into_iter().flatten())
+                .map(|(_, keys)| keys.as_array().map_or(1, Vec::len))
+                .sum();
+            if !animations.is_object() || keys > Self::MAX_KEYS {
+                return Err(format!(
+                    "{name}: model animations are an object of at most {} keyframes",
+                    Self::MAX_KEYS
+                ));
+            }
         }
         if !count(&self.part, &mut Self::MAX_PIECES.clone()) {
             return Err(format!(
