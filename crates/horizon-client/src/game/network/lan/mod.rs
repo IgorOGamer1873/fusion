@@ -5242,6 +5242,16 @@ mod tests {
             wire.id("minecraft:dialog", "demo:after").is_some(),
             "unrelated registries stay lazy"
         );
+        // `/dialog show` and the local player's screen read a pack's dialog by its network id.
+        let after = wire.id("minecraft:dialog", "demo:after").unwrap();
+        let names = wire.wire_names("minecraft:dialog").unwrap();
+        assert_eq!(names.iter().position(|n| n == "demo:after"), Some(after as usize));
+        assert_eq!(
+            wire.wire_entry("minecraft:dialog", after)
+                .and_then(|t| t.get("type"))
+                .cloned(),
+            Some(horizon_core::nbt::Tag::String("minecraft:notice".into()))
+        );
         let fall = wire.id("minecraft:damage_type", "minecraft:fall").unwrap();
         let packets = wire.registry_packets(false, &horizon_client::chunk::LevelShapes::VANILLA);
         let packet = packets

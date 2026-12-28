@@ -723,6 +723,8 @@ impl Game<'_> {
         // functions compile; on a world's first open they joined the catalog
         // only after the commands' registries were built.
         self.sync_damage_type_registry();
+        // The world packs' dialogs, for `/dialog show`.
+        self.sync_dialog_registry();
         // The same candidate the prepare step checked: on a world's first open its item tags
         // are not in the live tables yet.
         let (mut registries, errors) = self.check_slot_sources(&store);

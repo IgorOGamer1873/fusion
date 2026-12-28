@@ -1345,6 +1345,21 @@ impl SyncData {
         )))
     }
 
+    /// A synchronized registry's entry names in network-id order, as
+    /// `ClientboundRegistryDataPacket` sends them (a world's packs included).
+    pub fn wire_names(&self, registry: &str) -> Option<&[String]> {
+        self.registries
+            .iter()
+            .find(|(k, _)| k == registry)
+            .map(|(_, entries)| entries.names.as_slice())
+    }
+
+    /// A synchronized registry entry's data by its network id.
+    pub fn wire_entry(&self, registry: &str, id: i32) -> Option<&Tag> {
+        let (_, entries) = self.registries.iter().find(|(k, _)| k == registry)?;
+        entries.data.get(usize::try_from(id).ok()?)
+    }
+
     /// The id of a name in a built-in or synchronized registry.
     pub fn id(&self, registry: &str, name: &str) -> Option<i32> {
         if registry == "minecraft:data_component_type"

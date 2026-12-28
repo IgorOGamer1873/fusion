@@ -1495,6 +1495,19 @@ impl Game<'_> {
         } else {
             format!("minecraft:{text}")
         };
+        // This game is the server: the id is the entry's place in the registry
+        // it sends, a world pack's dialogs included (the parse list is sorted).
+        if let Some(sync) = self.world_sync()
+            && let Some(names) = sync.wire_names("minecraft:dialog")
+        {
+            return match names.iter().position(|name| *name == id) {
+                Some(i) => Some(DialogHolder::Registry(i as i32)),
+                None => {
+                    log::warn!("Horizon: no dialog {id} in the registry");
+                    None
+                }
+            };
+        }
         let index = self
             .ui
             .registries

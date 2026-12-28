@@ -426,10 +426,21 @@ impl Game<'_> {
                 } else {
                     format!("minecraft:{id}")
                 };
-                let found = self.remote.as_ref().and_then(|r| {
-                    let entries = r.registries.registries.get("minecraft:dialog")?;
-                    entries.iter().find(|(n, _)| *n == name)?.1.clone()
-                });
+                let found = match self.remote.as_ref() {
+                    Some(r) => r
+                        .registries
+                        .registries
+                        .get("minecraft:dialog")
+                        .and_then(|entries| entries.iter().find(|(n, _)| *n == name)?.1.clone()),
+                    // The world's own server: its registry, packs included.
+                    None => self.world_sync().and_then(|sync| {
+                        let i = sync
+                            .wire_names("minecraft:dialog")?
+                            .iter()
+                            .position(|n| *n == name)?;
+                        sync.wire_entry("minecraft:dialog", i as i32).cloned()
+                    }),
+                };
                 match found {
                     Some(tag) => self.show_dialog(&tag),
                     None => log::warn!("Horizon: unknown dialog {id}"),
@@ -448,10 +459,12 @@ impl Game<'_> {
         match dialog {
             DialogHolder::Direct(tag) => self.show_dialog(tag),
             DialogHolder::Registry(id) => {
-                let tag = self
-                    .remote
-                    .as_ref()
-                    .and_then(|r| r.registries.data("minecraft:dialog", *id).cloned());
+                let tag = match self.remote.as_ref() {
+                    Some(r) => r.registries.data("minecraft:dialog", *id).cloned(),
+                    None => self
+                        .world_sync()
+                        .and_then(|sync| sync.wire_entry("minecraft:dialog", *id).cloned()),
+                };
                 match tag {
                     Some(tag) => self.show_dialog(&tag),
                     None => log::warn!("Horizon: unknown dialog {id}"),
